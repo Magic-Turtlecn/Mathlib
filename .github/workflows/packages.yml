@@ -161,12 +161,14 @@ jobs:
         with:
           name: package-desktop-${{ matrix.name }}
           path: |
-            dist/desktop/release/WrongNotebook-*.exe
-            dist/desktop/release/WrongNotebook-*.dmg
-            dist/desktop/release/WrongNotebook-*.zip
-            dist/desktop/release/WrongNotebook-*.AppImage
-            dist/desktop/release/WrongNotebook-*.deb
-          if-no-files-found: error
+            dist/desktop/release/Mathlib-*.exe
+            dist/desktop/release/Mathlib-*.dmg
+            dist/desktop/release/Mathlib-*.zip
+            dist/desktop/release/Mathlib-*.AppImage
+            dist/desktop/release/Mathlib-*.deb
+            dist/desktop/release/latest*.yml
+            dist/desktop/release/*.blockmap
+          if-no-files-found: warn
 
   fnos:
     name: fnOS (${{ matrix.arch }})

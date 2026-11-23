@@ -1,13 +1,13 @@
 # 安装包
 
-除 Docker 镜像外，每个版本还提供以下安装包，均可在 [GitHub Releases](https://github.com/margrop/wrong-notebook/releases) 下载（npm 包发布到 npm 仓库）。
+除 Docker 镜像外，每个版本还提供以下安装包，均可在 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载（npm 包发布到 npm 仓库）。
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
 | npm | `npm install -g wrong-notebook` | 需要 Node.js 22.15 及以上，适合服务器或已有 Node 环境 |
-| Windows | `WrongNotebook-Win-Setup-<版本>-x64.exe` / `WrongNotebook-Win-Portable-<版本>-x64.exe` | 安装版 / 免安装版 |
-| macOS | `WrongNotebook-Mac-<版本>-arm64.dmg`（Apple 芯片）/ `-x64.dmg`（Intel），另有同名 `.zip` | 未签名，首次打开需右键选择「打开」 |
-| Linux | `WrongNotebook-Linux-<版本>-<架构>.AppImage` / `.deb` | x86_64 与 arm64 |
+| Windows | `Mathlib-Win-Setup-<版本>-x64.exe` / `Mathlib-Win-Portable-<版本>-x64.exe` | 安装版（支持自动更新） / 免安装版 |
+| macOS | `Mathlib-Mac-<版本>-arm64.dmg`（Apple 芯片）/ `-x64.dmg`（Intel），另有同名 `.zip` | 未签名，首次打开需右键选择「打开」 |
+| Linux | `Mathlib-Linux-<版本>-<架构>.AppImage` / `.deb` | x86_64 与 arm64 |
 | 飞牛OS | `WrongNotebook-FnOS-<版本>-x86.fpk` / `-arm.fpk` | 在应用中心手动安装，依赖应用中心的 Node.js v24 |
 | 安卓手机 | `WrongNotebook-Android-Phone-<版本>.apk` | 单机版，内置服务端，无需部署服务器；锁定竖屏 |
 | 安卓平板 | `WrongNotebook-Android-Tablet-<版本>.apk` | 单机版，内置服务端，无需部署服务器；横竖屏自动旋转 |
@@ -39,9 +39,10 @@ wrong-notebook --port 3000 --host 0.0.0.0 --data-dir ~/.wrong-notebook
 桌面版基于 Electron，内置服务端，打开即用：
 
 - 服务只监听 `127.0.0.1`，默认端口 39300，被占用时自动顺延。
-- 数据目录：Windows `%APPDATA%\WrongNotebook\data`，macOS `~/Library/Application Support/WrongNotebook/data`，Linux `~/.config/WrongNotebook/data`。服务日志在数据目录的 `logs/server.log`。
+- 数据目录：Windows `%APPDATA%\Mathlib\data`，macOS `~/Library/Application Support/Mathlib/data`，Linux `~/.config/Mathlib/data`。服务日志在数据目录的 `logs/server.log`。
 - 卸载不会删除数据目录。
-- 安装包未签名：Windows 可能出现 SmartScreen 提示，选择「仍要运行」；macOS 首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/WrongNotebook.app`。
+- 自动更新：Windows 安装版（NSIS）已集成 electron-updater 自动更新，每次启动自动检测 GitHub Releases 更新并提示覆盖安装；也可按 Alt 键唤出菜单栏选择「帮助 -> 检查更新...」手动检查。便携版由于单文件限制不支持自动覆盖，会提示引导跳转至 Release 页面下载最新版。
+- 安装包未签名：Windows 可能出现 SmartScreen 提示，选择「仍要运行」；macOS 首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Mathlib.app`。
 - Linux 的 Prisma 引擎需要 OpenSSL 3（Ubuntu 22.04、Debian 12 及更新版本）。
 
 ### 飞牛OS

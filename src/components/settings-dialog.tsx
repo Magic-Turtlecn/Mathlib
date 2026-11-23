@@ -99,7 +99,6 @@ export function SettingsDialog() {
         try {
             const updated = await apiClient.post<AppConfig>("/api/settings", config);
             setConfig(updated);
-            setTimeZone(updated.timeZone || DEFAULT_TIME_ZONE);
             toast.success(t.settings?.messages?.saved || "Settings saved");
             // 保存成功后滚动到顶部，方便关闭对话框
             dialogContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });

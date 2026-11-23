@@ -5,13 +5,16 @@
   "description": "Mathlib 桌面版：AI 数学知识库与搜题系统，内置服务端，开箱即用",
   "main": "main.js",
   "author": {
-    "name": "margrop",
-    "email": "margrop@users.noreply.github.com"
+    "name": "Magic-Turtlecn",
+    "email": "contact@mathlib.io"
   },
   "license": "MIT",
-  "homepage": "https://github.com/margrop/wrong-notebook",
+  "homepage": "https://github.com/Magic-Turtlecn/Mathlib",
   "private": true,
   "type": "commonjs",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
   "devDependencies": {
     "electron": "42.11.3",
     "electron-builder": "25.1.8"
@@ -23,10 +26,18 @@
       "output": "release",
       "buildResources": "."
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Magic-Turtlecn",
+        "repo": "Mathlib"
+      }
+    ],
     "asar": false,
     "files": [
       "main.js",
-      "package.json"
+      "package.json",
+      "node_modules/**/*"
     ],
     "extraResources": [
       {
@@ -80,7 +91,7 @@
         "deb"
       ],
       "artifactName": "Mathlib-Linux-${version}-${arch}.${ext}",
-      "maintainer": "margrop <margrop@users.noreply.github.com>"
+      "maintainer": "Magic-Turtlecn <contact@mathlib.io>"
     },
     "deb": {
       "depends": [

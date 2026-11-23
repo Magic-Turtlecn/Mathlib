@@ -77,8 +77,15 @@ function copy(src, dest) {
     fs.cpSync(src, dest, {
         recursive: true,
         force: true,
-        verbatimSymlinks: true,
-        filter: (file) => path.basename(file) !== '.bin',
+        dereference: true,
+        filter: (file) => {
+            if (path.basename(file) === '.bin') return false;
+            const rel = path.relative(src, file);
+            if (rel === path.join('.next', 'node_modules') || rel.startsWith(path.join('.next', 'node_modules') + path.sep)) {
+                return false;
+            }
+            return true;
+        },
     });
 }
 
@@ -280,7 +287,8 @@ function buildDesktop() {
     fs.copyFileSync(path.join(ROOT, 'public', 'icons', 'icon.png'), path.join(stage, 'icon.png'));
     run('npm', ['install', '--no-audit', '--no-fund'], { cwd: stage });
     log('electron-builder 打包');
-    run('npx', ['electron-builder', '--publish', 'never', `-c.extraMetadata.version=${version}`, ...flags._], { cwd: stage });
+    const builderCli = path.join(stage, 'node_modules', 'electron-builder', 'cli.js');
+    run(process.execPath, [builderCli, '--publish', 'never', `-c.extraMetadata.version=${version}`, ...flags._], { cwd: stage });
     verifyDesktopOutput(path.join(stage, 'release'));
 }
 

@@ -5,12 +5,20 @@
  *     服务只监听 127.0.0.1，端口被占用时自动顺延
  *   - 数据目录为系统的应用数据目录（userData/data），卸载或升级不会删除
  *   - 外部链接用系统浏览器打开；退出时结束服务进程
+ *   - 集成 electron-updater 自动更新机制，支持 GitHub Releases 更新检测与覆盖安装
  */
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+
+let autoUpdater = null;
+try {
+    ({ autoUpdater } = require('electron-updater'));
+} catch (e) {
+    console.error('[desktop] electron-updater 未能加载:', e);
+}
 
 const PREFERRED_PORT = 39300;
 const HOST = '127.0.0.1';
@@ -23,6 +31,7 @@ let win = null;
 let server = null;
 let baseUrl = '';
 let quitting = false;
+let isManualCheck = false;
 
 function findFreePort(port, attempts = 50) {
     return new Promise((resolve, reject) => {
@@ -136,9 +145,176 @@ function createWindow() {
     else win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
 }
 
+function buildAppMenu() {
+    const isMac = process.platform === 'darwin';
+    const template = [
+        ...(isMac ? [{ role: 'appMenu' }] : []),
+        { role: 'fileMenu' },
+        { role: 'editMenu' },
+        { role: 'viewMenu' },
+        { role: 'windowMenu' },
+        {
+            role: 'help',
+            submenu: [
+                {
+                    label: '检查更新...',
+                    click: () => {
+                        checkForUpdates(true);
+                    },
+                },
+                { type: 'separator' },
+                {
+                    label: '访问项目主页',
+                    click: () => {
+                        shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib');
+                    },
+                },
+                {
+                    label: '版本发布说明',
+                    click: () => {
+                        shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib/releases');
+                    },
+                },
+            ],
+        },
+    ];
+    return Menu.buildFromTemplate(template);
+}
+
+function setupAutoUpdater() {
+    if (!autoUpdater) return;
+
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.allowPrerelease = true;
+
+    autoUpdater.on('checking-for-update', () => {
+        console.log('[updater] 正在检查新版本...');
+    });
+
+    autoUpdater.on('update-available', (info) => {
+        console.log('[updater] 发现新版本:', info.version);
+        if (isPortable) {
+            dialog.showMessageBox(win, {
+                type: 'info',
+                title: '发现新版本',
+                message: `检测到 Mathlib 新版本 v${info.version}！`,
+                detail: '便携版（免安装版）不支持自动静默覆盖升级。请前往 GitHub Releases 下载最新便携版压缩包解压使用。',
+                buttons: ['前往下载', '稍后再说'],
+                defaultId: 0,
+                cancelId: 1,
+            }).then(({ response }) => {
+                if (response === 0) {
+                    shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib/releases');
+                }
+            });
+            return;
+        }
+
+        const rawNotes = info.releaseNotes;
+        const releaseNotes = typeof rawNotes === 'string'
+            ? rawNotes
+            : Array.isArray(rawNotes)
+                ? rawNotes.map((n) => n.note).join('\n')
+                : '';
+
+        dialog.showMessageBox(win, {
+            type: 'info',
+            title: '发现新版本',
+            message: `检测到 Mathlib 新版本 v${info.version}（当前版本为 v${app.getVersion()}）。`,
+            detail: releaseNotes ? `更新说明：\n${releaseNotes.slice(0, 500)}` : '是否立即下载更新？',
+            buttons: ['立即下载', '稍后提醒'],
+            defaultId: 0,
+            cancelId: 1,
+        }).then(({ response }) => {
+            if (response === 0) {
+                autoUpdater.downloadUpdate().catch((err) => {
+                    dialog.showErrorBox('下载更新失败', `下载过程出现错误：\n${err.message || err}`);
+                });
+            }
+        });
+    });
+
+    autoUpdater.on('update-not-available', (info) => {
+        console.log('[updater] 当前已是最新版本:', info?.version);
+        if (isManualCheck) {
+            dialog.showMessageBox(win, {
+                type: 'info',
+                title: '检查更新',
+                message: '当前已是最新版本',
+                detail: `Mathlib v${app.getVersion()} 目前没有任何可用更新。`,
+                buttons: ['确定'],
+            });
+        }
+    });
+
+    autoUpdater.on('error', (err) => {
+        console.error('[updater] 更新检查或下载异常:', err);
+        if (isManualCheck) {
+            dialog.showMessageBox(win, {
+                type: 'warning',
+                title: '检查更新失败',
+                message: '无法获取更新信息',
+                detail: `检查更新时出错，请检查网络连接或稍后重试。\n错误信息：${err.message || err}`,
+                buttons: ['确定'],
+            });
+        }
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+        dialog.showMessageBox(win, {
+            type: 'info',
+            title: '更新已就绪',
+            message: `Mathlib v${info.version} 安装包已下载完毕。`,
+            detail: '软件将在退出时自动完成安装，也可以现在立即重启应用更新。',
+            buttons: ['立即重启更新', '下次启动时更新'],
+            defaultId: 0,
+            cancelId: 1,
+        }).then(({ response }) => {
+            if (response === 0) {
+                quitting = true;
+                stopServer();
+                setTimeout(() => {
+                    autoUpdater.quitAndInstall();
+                }, 500);
+            }
+        });
+    });
+}
+
+function checkForUpdates(manual = false) {
+    if (!app.isPackaged) {
+        if (manual) {
+            dialog.showMessageBox(win, {
+                type: 'info',
+                title: '检查更新',
+                message: `当前处于开发/未打包环境，当前版本：v${app.getVersion()}`,
+                buttons: ['确定'],
+            });
+        }
+        return;
+    }
+    if (!autoUpdater) {
+        if (manual) {
+            dialog.showMessageBox(win, {
+                type: 'warning',
+                title: '检查更新',
+                message: '自动更新模块未加载，无法检查更新。',
+                buttons: ['确定'],
+            });
+        }
+        return;
+    }
+    isManualCheck = manual;
+    autoUpdater.checkForUpdates().catch((err) => {
+        console.error('[updater] checkForUpdates 异常:', err);
+    });
+}
+
 async function boot() {
-    // macOS 保留默认菜单以支持复制粘贴等快捷键；其他平台隐藏菜单栏
-    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+    Menu.setApplicationMenu(buildAppMenu());
     createWindow();
     try {
         await startServer();
@@ -150,6 +326,11 @@ async function boot() {
         return;
     }
     if (win) win.loadURL(baseUrl);
+
+    setupAutoUpdater();
+    setTimeout(() => {
+        checkForUpdates(false);
+    }, 5000);
 }
 
 if (!app.requestSingleInstanceLock()) {

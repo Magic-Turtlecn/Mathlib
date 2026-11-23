@@ -47,9 +47,13 @@ export default function RegisterPage() {
     }, []);
 
     useEffect(() => {
+        if (process.env.NEXT_PUBLIC_SINGLE_USER !== "false") {
+            router.replace("/");
+            return;
+        }
         // eslint-disable-next-line react-hooks/set-state-in-effect -- 数据请求：进入页面或条件变化时加载，请求前后更新加载状态和结果
         checkRegistrationStatus();
-    }, [checkRegistrationStatus]);
+    }, [checkRegistrationStatus, router]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();

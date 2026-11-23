@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server';
 // Mock next-auth/jwt
 vi.mock('next-auth/jwt', () => ({
     getToken: vi.fn(),
+    encode: vi.fn().mockResolvedValue('mocked-session-token'),
 }));
 
 // Mock logger
@@ -22,6 +23,7 @@ import type { JWT } from 'next-auth/jwt';
 describe('middleware', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        process.env.SINGLE_USER_MODE = 'false';
     });
 
     afterEach(() => {
@@ -203,6 +205,60 @@ describe('middleware', () => {
 
             expect(response).not.toBeNull();
             expect(response?.headers.get('location')).toContain('callbackUrl');
+        });
+    });
+
+    describe('单用户免登录模式 (SINGLE_USER_MODE=true)', () => {
+        beforeEach(() => {
+            process.env.SINGLE_USER_MODE = 'true';
+        });
+
+        it('未认证用户访问受保护页面应自动放行并注入会话 Cookie', async () => {
+            vi.mocked(getToken).mockResolvedValue(null);
+
+            const req = new NextRequest('http://localhost:3000/notebooks');
+            const response = await middleware(req);
+
+            expect(response).not.toBeNull();
+            expect(response?.headers.get('location')).toBeNull();
+            expect(response?.cookies.get('next-auth.session-token')).toBeDefined();
+            expect(response?.cookies.get('next-auth.session-token')?.value).toBe('mocked-session-token');
+        });
+
+        it('访问 /login 应直接重定向到主页', async () => {
+            vi.mocked(getToken).mockResolvedValue(null);
+
+            const req = new NextRequest('http://localhost:3000/login');
+            const response = await middleware(req);
+
+            expect(response).not.toBeNull();
+            expect(response?.status).toBe(307);
+            expect(response?.headers.get('location')).toBe('http://localhost:3000/');
+        });
+
+        it('访问 /register 应直接重定向到主页', async () => {
+            vi.mocked(getToken).mockResolvedValue(null);
+
+            const req = new NextRequest('http://localhost:3000/register');
+            const response = await middleware(req);
+
+            expect(response).not.toBeNull();
+            expect(response?.status).toBe(307);
+            expect(response?.headers.get('location')).toBe('http://localhost:3000/');
+        });
+
+        it('已认证用户访问主页应正常放行', async () => {
+            vi.mocked(getToken).mockResolvedValue({
+                sub: 'user-123',
+                email: 'admin@localhost',
+                name: 'Admin',
+                role: 'admin',
+            } as unknown as JWT);
+
+            const req = new NextRequest('http://localhost:3000/');
+            const response = await middleware(req);
+
+            expect(response).toBeUndefined();
         });
     });
 });

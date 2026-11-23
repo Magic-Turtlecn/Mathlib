@@ -5,7 +5,6 @@ import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NotebookScopeLabel } from "@/components/notebook-scope-label";
 import { resolveNotebookScope } from "@/lib/notebook-scope";
-import type { NotebookSubject } from "@/lib/notebook-scope";
 
 interface NotebookCardProps {
     id: string;

@@ -2,8 +2,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useTimeZone } from "@/contexts/TimeZoneContext";
-import { getCalendarDate } from "@/lib/date-time";
 import {
     Select,
     SelectContent,
@@ -50,7 +48,6 @@ export function KnowledgeFilter({
     className
 }: KnowledgeFilterProps) {
     const { t } = useLanguage();
-    const { timeZone } = useTimeZone();
     const [gradeSemester, setGradeSemester] = useState<string>(initialGrade || "");
     const [chapter, setChapter] = useState<string>("");
     const [tag, setTag] = useState<string>(initialTag || "");
@@ -77,47 +74,22 @@ export function KnowledgeFilter({
         if (initialTag !== undefined) setTag(initialTag || "");
     }
 
-    // 计算用户当前年级 (返回原始年级数值，不进行范围截断，以便判断由初升高等情况)
-    const calculateCurrentGrade = useCallback((educationStage: string, enrollmentYear: number): number => {
-        const now = getCalendarDate(new Date(), timeZone);
-        const currentYear = now.getFullYear();
-        const currentMonth = now.getMonth() + 1; // 1-12
-
-        // 学年从9月开始
-        const academicYear = currentMonth >= 9 ? currentYear : currentYear - 1;
-        const yearsInSchool = academicYear - enrollmentYear + 1;
-
-        if (educationStage === 'primary') {
-            return yearsInSchool;
-        } else if (educationStage === 'junior_high') {
-            // 初中: 1年级=7, ...
-            return yearsInSchool + 6;
-        } else if (educationStage === 'senior_high') {
-            // 高中: 1年级=10, ...
-            return yearsInSchool + 9;
-        }
-        return 0;
-    }, [timeZone]);
-
     // 根据用户信息生成可用年级列表（聚焦初中七至九年级）
-    const generateAvailableGrades = useCallback((educationStage?: string, enrollmentYear?: number): string[] => {
+    const generateAvailableGrades = useCallback((): string[] => {
         const grades = [7, 8, 9];
         return grades.flatMap(g => GRADE_TO_SEMESTERS[g] || []);
     }, []);
 
-    // 加载用户信息和标签树
+    // 加载标签树
     useEffect(() => {
         const fetchData = async () => {
             setLoading(true);
             try {
-                // 1. 获取用户信息
-                const user = await apiClient.get<{ educationStage?: string; enrollmentYear?: number }>('/api/user');
-
-                // 2. 生成可用年级
-                const grades = generateAvailableGrades(user.educationStage, user.enrollmentYear);
+                // 1. 生成可用年级
+                const grades = generateAvailableGrades();
                 setAvailableGrades(grades);
 
-                // 3. 获取标签树 (所有科目)
+                // 2. 获取标签树 (所有科目)
                 const subject = subjectName ? inferSubjectFromName(subjectName) : 'math';
                 // 移除仅 math 的限制，尝试获取当前科目的标签
                 try {

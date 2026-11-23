@@ -1,18 +1,30 @@
 import { NextResponse } from "next/server";
-import { getToken } from "next-auth/jwt";
+import { getToken, encode } from "next-auth/jwt";
 import type { NextRequest } from "next/server";
 import { createLogger } from "@/lib/logger";
 
 const logger = createLogger('middleware');
+
+export const DEFAULT_ADMIN_TOKEN = {
+    email: "admin@localhost",
+    name: "Admin",
+    role: "admin",
+};
+
+export function isSingleUserMode(): boolean {
+    return process.env.SINGLE_USER_MODE === 'true';
+}
 
 export async function middleware(req: NextRequest) {
     // Debug logging for middleware
     logger.debug({ method: req.method, path: req.nextUrl.pathname }, 'Processing request');
 
     try {
+        const isSingleUser = isSingleUserMode();
+        const secret = process.env.NEXTAUTH_SECRET || "supersecret-dev-secret";
         const token = await getToken({
             req,
-            secret: process.env.NEXTAUTH_SECRET,
+            secret,
             cookieName: "next-auth.session-token", // Explicitly look for the standardized cookie
         });
 
@@ -24,9 +36,46 @@ export async function middleware(req: NextRequest) {
             path: req.nextUrl.pathname,
             isAuth,
             isAuthPage,
+            isSingleUser,
             hasToken: !!token,
             cookies: req.cookies.getAll().map(c => c.name)
         }, 'Auth status');
+
+        // 单用户免登录模式逻辑
+        if (isSingleUser) {
+            // 访问登录或注册页直接重定向到首页
+            if (isAuthPage) {
+                return NextResponse.redirect(new URL("/", req.url));
+            }
+
+            // 未登录时自动签发 admin 会话 Cookie 并放行
+            if (!isAuth) {
+                const sessionToken = await encode({
+                    token: DEFAULT_ADMIN_TOKEN,
+                    secret,
+                    maxAge: 30 * 24 * 60 * 60,
+                });
+
+                req.cookies.set("next-auth.session-token", sessionToken);
+                const response = NextResponse.next({
+                    request: {
+                        headers: req.headers,
+                    },
+                });
+
+                response.cookies.set("next-auth.session-token", sessionToken, {
+                    httpOnly: true,
+                    sameSite: "lax",
+                    path: "/",
+                    secure: process.env.NODE_ENV === "production" && process.env.NEXTAUTH_URL?.startsWith("https"),
+                    maxAge: 30 * 24 * 60 * 60,
+                });
+
+                return response;
+            }
+
+            return undefined;
+        }
 
         if (isAuthPage) {
             if (isAuth) {

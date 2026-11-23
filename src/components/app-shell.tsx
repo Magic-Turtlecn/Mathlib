@@ -42,12 +42,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname() || "/";
     const { t } = useLanguage();
     const { data: session, status } = useSession();
+    const isSingleUser = process.env.NEXT_PUBLIC_SINGLE_USER !== "false";
 
-    if (BARE_PATHS.some((pattern) => pattern.test(pathname)) || status === "unauthenticated") {
+    if (BARE_PATHS.some((pattern) => pattern.test(pathname)) || (!isSingleUser && status === "unauthenticated")) {
         return <>{children}</>;
     }
 
-    const isAdmin = session?.user?.role === "admin";
+    const isAdmin = isSingleUser || session?.user?.role === "admin";
     const userName = session?.user?.name || session?.user?.email || "";
 
     return (
@@ -100,15 +101,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             </Link>
                         )}
                         <SettingsDialog />
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="rounded-full text-muted-foreground hover:text-destructive"
-                            onClick={() => signOut({ callbackUrl: "/login" })}
-                            title={t.app.logout}
-                        >
-                            <LogOut className="h-5 w-5" />
-                        </Button>
+                        {!isSingleUser && (
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                className="rounded-full text-muted-foreground hover:text-destructive"
+                                onClick={() => signOut({ callbackUrl: "/login" })}
+                                title={t.app.logout}
+                            >
+                                <LogOut className="h-5 w-5" />
+                            </Button>
+                        )}
                     </div>
                 </div>
             </header>

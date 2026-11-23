@@ -37,10 +37,33 @@ export const authOptions: NextAuthOptions = {
             name: "Credentials",
             credentials: {
                 email: { label: "Email", type: "email" },
-                password: { label: "Password", type: "password" }
+                password: { label: "Password", type: "password" },
+                autoLogin: { label: "AutoLogin", type: "text" },
             },
             async authorize(credentials) {
-                logger.debug({ email: credentials?.email }, 'Authorize called');
+                logger.debug({ email: credentials?.email, autoLogin: credentials?.autoLogin }, 'Authorize called');
+
+                // 单用户免密自动登录支持
+                if (credentials?.autoLogin === 'true') {
+                    const defaultUser = await prisma.user.findFirst({
+                        where: { role: 'admin', isActive: true },
+                        orderBy: { createdAt: 'asc' },
+                    }) || await prisma.user.findFirst({
+                        where: { isActive: true },
+                        orderBy: { createdAt: 'asc' },
+                    });
+
+                    if (defaultUser) {
+                        logger.info({ email: defaultUser.email }, 'Auto-login successful');
+                        return {
+                            id: defaultUser.id,
+                            email: defaultUser.email,
+                            name: defaultUser.name,
+                            role: defaultUser.role,
+                        };
+                    }
+                }
+
                 if (!credentials?.email || !credentials?.password) {
                     logger.debug('Missing credentials');
                     return null
@@ -97,12 +120,29 @@ export const authOptions: NextAuthOptions = {
     callbacks: {
         async session({ session, token }) {
             logger.debug({ userId: token.id }, 'Session callback');
+            let userId = token.id as string | undefined;
+            let role = token.role as string | undefined;
+
+            if (!userId && token.email) {
+                try {
+                    const dbUser = await prisma.user.findUnique({
+                        where: { email: token.email as string },
+                    });
+                    if (dbUser) {
+                        userId = dbUser.id;
+                        role = dbUser.role;
+                    }
+                } catch (e) {
+                    logger.error({ error: e }, 'Error looking up user for session');
+                }
+            }
+
             return {
                 ...session,
                 user: {
                     ...session.user,
-                    id: token.id,
-                    role: token.role,
+                    id: userId || 'admin',
+                    role: role || 'admin',
                 }
             }
         },
@@ -113,6 +153,19 @@ export const authOptions: NextAuthOptions = {
                     ...token,
                     id: user.id,
                     role: user.role,
+                }
+            }
+            if (!token.id && token.email) {
+                try {
+                    const dbUser = await prisma.user.findUnique({
+                        where: { email: token.email as string },
+                    });
+                    if (dbUser) {
+                        token.id = dbUser.id;
+                        token.role = dbUser.role;
+                    }
+                } catch (e) {
+                    logger.error({ error: e }, 'Error looking up user for jwt');
                 }
             }
             logger.debug('JWT callback - Subsequent call');

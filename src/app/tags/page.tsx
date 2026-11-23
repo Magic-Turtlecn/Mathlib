@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,15 +16,16 @@ import { TagStats, TagStatsResponse } from "@/types/api";
 import { toast, confirmDialog } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { getErrorMessage } from "@/lib/error-message";
-
-// 标签树节点类型
-interface TagTreeNode {
-    id: string;
-    name: string;
-    code: string | null;
-    isSystem: boolean;
-    children: TagTreeNode[];
-}
+import { TagSearchBar } from "@/components/tags/tag-search-bar";
+import { TagSearchResults } from "@/components/tags/tag-search-results";
+import { TagQuestionsDialog } from "@/components/tags/tag-questions-dialog";
+import {
+    flattenTagTree,
+    filterFlattenedTags,
+    filterTagTree,
+    fuzzyMatchTag,
+    type TagTreeNode,
+} from "@/lib/tag-search";
 
 // 学科配置（知识点体系只保留数学）
 const SUBJECTS = [
@@ -56,6 +57,51 @@ export default function TagsPage() {
 
     // 展开状态
     const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
+
+    // 点击标签查看错题弹窗状态
+    const [selectedTagForQuestions, setSelectedTagForQuestions] = useState<string | null>(null);
+    const [questionsDialogOpen, setQuestionsDialogOpen] = useState(false);
+
+    const handleOpenQuestions = (tagName: string) => {
+        setSelectedTagForQuestions(tagName);
+        setQuestionsDialogOpen(true);
+    };
+
+    // 知识点模糊搜索词
+    const [searchQuery, setSearchQuery] = useState("");
+
+    // 拍平标准知识点树，附带层级路径与题数统计
+    const flattenedStandardTags = useMemo(() => {
+        const tree = tagsBySubject.math;
+        if (!tree) return [];
+        return flattenTagTree(tree, stats);
+    }, [tagsBySubject.math, stats]);
+
+    // 拍平自定义标签
+    const flattenedCustomTags = useMemo(() => {
+        const mathCustomTags = customTags.filter(t => t.subject === "math" || !t.subject);
+        const statMap = new Map(stats.map(s => [s.tag, s.count]));
+        return mathCustomTags.map(tag => ({
+            id: tag.id,
+            name: tag.name,
+            path: ["自定义", tag.parentName || "通用"],
+            pathString: `自定义 > ${tag.parentName || "通用"}`,
+            isSystem: false,
+            count: statMap.get(tag.name),
+        }));
+    }, [customTags, stats]);
+
+    // 搜索过滤匹配项
+    const standardMatches = useMemo(() => {
+        return filterFlattenedTags(flattenedStandardTags, searchQuery);
+    }, [flattenedStandardTags, searchQuery]);
+
+    const customMatches = useMemo(() => {
+        return filterFlattenedTags(flattenedCustomTags, searchQuery);
+    }, [flattenedCustomTags, searchQuery]);
+
+    const isSearching = searchQuery.trim().length > 0;
+    const totalMatches = isSearching ? standardMatches.length + customMatches.length : undefined;
 
     // 获取标签树
     const fetchTags = useCallback(async (subject: SubjectKey) => {
@@ -179,14 +225,29 @@ export default function TagsPage() {
     // 渲染标签树节点
     const renderTreeNode = (node: TagTreeNode, depth: number = 0, isLeafContext: boolean = false): React.ReactNode => {
         const hasChildren = node.children.length > 0;
-        const isExpanded = expandedNodes[node.id];
+        const isExpanded = isSearching ? (expandedNodes[node.id] !== false) : !!expandedNodes[node.id];
         const paddingLeft = depth * 16;
 
         if (!hasChildren) {
-            // 叶子节点 - 显示为 Badge
+            // 叶子节点 - 显示为可点击的 Badge，点击查看包含该标签的题目
             return (
-                <Badge key={node.id} variant="outline" className="cursor-default hover:bg-accent" style={{ marginLeft: isLeafContext ? 0 : paddingLeft }}>
-                    {node.name}
+                <Badge
+                    key={node.id}
+                    variant="outline"
+                    role="button"
+                    tabIndex={0}
+                    className="cursor-pointer hover:bg-accent hover:border-primary/50 transition-colors"
+                    onClick={() => handleOpenQuestions(node.name)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleOpenQuestions(node.name);
+                        }
+                    }}
+                    title={t.tags?.viewQuestions || "View related questions"}
+                    style={{ marginLeft: isLeafContext ? 0 : paddingLeft }}
+                >
+                    <span>{node.name}</span>
                     {(() => {
                         const stat = stats.find(s => s.tag === node.name);
                         return stat ? <span className="ml-1 text-xs text-muted-foreground">({stat.count})</span> : null;
@@ -264,19 +325,20 @@ export default function TagsPage() {
         }
 
         const systemNodes = tags.filter(t => t.isSystem);
+        const displayNodes = isSearching ? filterTagTree(systemNodes, searchQuery) : systemNodes;
 
-        if (systemNodes.length === 0) {
+        if (displayNodes.length === 0) {
             return (
                 <div className="text-center py-8 text-muted-foreground">
-                    {t.tags?.stats?.empty || "No tag usage records yet"}
+                    {isSearching ? `未找到与 “${searchQuery}” 匹配的标准知识点` : (t.tags?.stats?.empty || "No tag usage records yet")}
                 </div>
             );
         }
 
         return (
             <div className="space-y-4">
-                {systemNodes.map((gradeNode) => {
-                    const isExpanded = expandedNodes[gradeNode.id] ?? true; // 默认展开各年级
+                {displayNodes.map((gradeNode) => {
+                    const isExpanded = isSearching ? (expandedNodes[gradeNode.id] !== false) : (expandedNodes[gradeNode.id] ?? true);
                     const visibleChildren = gradeNode.children.filter(c => c.isSystem);
 
                     return (
@@ -314,7 +376,10 @@ export default function TagsPage() {
 
     // 渲染自定义标签
     const renderCustomTags = () => {
-        const mathCustomTags = customTags.filter(t => t.subject === "math" || !t.subject);
+        const baseMathCustomTags = customTags.filter(t => t.subject === "math" || !t.subject);
+        const mathCustomTags = isSearching
+            ? baseMathCustomTags.filter(t => fuzzyMatchTag(t.name, searchQuery) || fuzzyMatchTag(t.parentName || "", searchQuery))
+            : baseMathCustomTags;
 
         // Group by parentName (or "General")
         const groupedByParent = mathCustomTags.reduce((acc, tag) => {
@@ -388,10 +453,24 @@ export default function TagsPage() {
                                     )}
                                     <div className="flex flex-wrap gap-2">
                                         {groupedByParent[groupName].map((tag) => (
-                                            <Badge key={tag.id} variant="secondary" className="px-3 py-1.5 text-sm">
-                                                {tag.name}
+                                            <Badge key={tag.id} variant="secondary" className="px-3 py-1.5 text-sm flex items-center gap-1">
+                                                <span
+                                                    className="cursor-pointer hover:underline"
+                                                    onClick={() => handleOpenQuestions(tag.name)}
+                                                    title={t.tags?.viewQuestions || "View related questions"}
+                                                >
+                                                    {tag.name}
+                                                </span>
+                                                {(() => {
+                                                    const stat = stats.find(s => s.tag === tag.name);
+                                                    return stat ? <span className="ml-1 text-xs text-muted-foreground">({stat.count})</span> : null;
+                                                })()}
                                                 <button
-                                                    onClick={() => handleRemoveCustomTag(tag.id, tag.name, "math")}
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleRemoveCustomTag(tag.id, tag.name, "math");
+                                                    }}
                                                     className="ml-2 hover:text-destructive transition-colors"
                                                     title={t.common?.delete || "Delete"}
                                                 >
@@ -421,9 +500,22 @@ export default function TagsPage() {
                     {stats.slice(0, 20).map((stat) => {
                         const percentage = (stat.count / maxCount) * 100;
                         return (
-                            <div key={stat.tag} className="space-y-1">
+                            <div
+                                key={stat.tag}
+                                role="button"
+                                tabIndex={0}
+                                className="space-y-1 p-2 -mx-2 rounded-lg hover:bg-muted/50 cursor-pointer transition-colors group"
+                                onClick={() => handleOpenQuestions(stat.tag)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        handleOpenQuestions(stat.tag);
+                                    }
+                                }}
+                                title={t.tags?.viewQuestions || "View related questions"}
+                            >
                                 <div className="flex justify-between items-center text-sm">
-                                    <span className="font-medium">{stat.tag}</span>
+                                    <span className="font-medium group-hover:text-primary transition-colors">{stat.tag}</span>
                                     <span className="text-muted-foreground">{stat.count} {t.tags?.stats?.count || "times"}</span>
                                 </div>
                                 <div className="h-2 bg-muted rounded-full overflow-hidden">
@@ -444,6 +536,26 @@ export default function TagsPage() {
                 description={t.tags?.subtitle || "View and manage knowledge point tags"}
             />
 
+            {/* 知识点搜索框 */}
+            <TagSearchBar
+                value={searchQuery}
+                onChange={setSearchQuery}
+                totalMatches={totalMatches}
+                placeholder={t.tags?.search?.placeholder}
+            />
+
+            {/* 搜索结果即时卡片 */}
+            {isSearching && (
+                <TagSearchResults
+                    query={searchQuery}
+                    standardMatches={standardMatches}
+                    customMatches={customMatches}
+                    onDeleteCustomTag={(id, name) => handleRemoveCustomTag(id, name, "math")}
+                    onClearQuery={() => setSearchQuery("")}
+                    onTagClick={handleOpenQuestions}
+                />
+            )}
+
             <Tabs defaultValue="standard" className="w-full">
                 <TabsList className="grid w-full grid-cols-3 mb-6">
                     <TabsTrigger value="standard">{t.tags?.tabs?.standard || "Standard Tags"}</TabsTrigger>
@@ -455,6 +567,14 @@ export default function TagsPage() {
                 <TabsContent value="custom">{renderCustomTags()}</TabsContent>
                 <TabsContent value="stats">{renderStats()}</TabsContent>
             </Tabs>
+
+            {/* 点击标签查看错题弹窗 */}
+            <TagQuestionsDialog
+                tagName={selectedTagForQuestions}
+                open={questionsDialogOpen}
+                onOpenChange={setQuestionsDialogOpen}
+                onSelectTag={(nextTag) => setSelectedTagForQuestions(nextTag)}
+            />
         </main>
     );
 }

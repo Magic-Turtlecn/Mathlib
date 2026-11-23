@@ -27,7 +27,7 @@ export default function AddErrorPage() {
     const [notebook, setNotebook] = useState<Notebook | null>(null);
     usePageTitle(t.notebooks.title, notebook?.name, t.pageTitle.addError);
     // Input mode: "image" for photo upload, "text" for manual text input
-    const [inputMode, setInputMode] = useState<"image" | "text">("image");
+    const [inputMode, setInputMode] = useState<"image" | "text">("text");
 
     // 本页的题目都放入当前错题本
     const flow = useQuestionImport({

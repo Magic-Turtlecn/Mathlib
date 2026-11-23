@@ -64,6 +64,9 @@ test('Upload image, correct, save, and verify in notebook', async ({ page }) => 
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
+    // Switch to image upload mode (default is text/manual input)
+    await page.getByRole('tab', { name: /拍照上传|Take Photo/ }).click();
+
     // 4. Upload Image
     const filePath = path.join(__dirname, './fixtures/math_test.png');
     // UploadZone handles drag-drop but exposes a hidden input

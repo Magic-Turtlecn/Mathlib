@@ -86,7 +86,6 @@ describe('/api/notebooks', () => {
                 .mockResolvedValueOnce([])
                 .mockResolvedValueOnce([
                     { id: 'nb-1', name: '数学', userId: 'user-123', _count: { errorItems: 0 } },
-                    { id: 'nb-2', name: '英语', userId: 'user-123', _count: { errorItems: 0 } },
                 ]);
             mocks.mockPrismaSubject.create.mockResolvedValue({});
 
@@ -94,10 +93,10 @@ describe('/api/notebooks', () => {
             const data = await response.json();
 
             expect(response.status).toBe(200);
-            expect(data).toHaveLength(2);
+            expect(data).toHaveLength(1);
             // 验证创建了默认错题本，带上学段和学科
-            expect(mocks.mockPrismaSubject.create).toHaveBeenCalledTimes(2);
-            expect(mocks.mockPrismaSubject.create.mock.calls.map((call) => call[0].data.subjectKey).sort()).toEqual(['english', 'math']);
+            expect(mocks.mockPrismaSubject.create).toHaveBeenCalledTimes(1);
+            expect(mocks.mockPrismaSubject.create.mock.calls.map((call) => call[0].data.subjectKey).sort()).toEqual(['math']);
             expect(mocks.mockPrismaSubject.create.mock.calls[0][0].data.stage).toMatch(/^(primary|junior_high|senior_high)$/);
         });
     });
@@ -106,7 +105,7 @@ describe('/api/notebooks', () => {
         it('应该成功创建错题本', async () => {
             const newNotebook = {
                 id: 'nb-new',
-                name: '物理',
+                name: '代数',
                 userId: 'user-123',
                 _count: { errorItems: 0 },
             };
@@ -115,7 +114,7 @@ describe('/api/notebooks', () => {
 
             const request = new Request('http://localhost/api/notebooks', {
                 method: 'POST',
-                body: JSON.stringify({ name: '物理', stage: 'junior_high', subjectKey: 'physics' }),
+                body: JSON.stringify({ name: '代数', stage: 'junior_high', subjectKey: 'math' }),
                 headers: { 'Content-Type': 'application/json' },
             });
 
@@ -123,7 +122,7 @@ describe('/api/notebooks', () => {
             const data = await response.json();
 
             expect(response.status).toBe(201);
-            expect(data.name).toBe('物理');
+            expect(data.name).toBe('代数');
             expect(data._count.errorItems).toBe(0);
         });
 
@@ -208,14 +207,14 @@ describe('/api/notebooks', () => {
             mocks.mockPrismaSubject.findUnique.mockResolvedValue(null);
             mocks.mockPrismaSubject.create.mockResolvedValue({
                 id: 'nb-new',
-                name: '化学',
+                name: '几何',
                 userId: 'user-123',
                 _count: { errorItems: 0 },
             });
 
             const request = new Request('http://localhost/api/notebooks', {
                 method: 'POST',
-                body: JSON.stringify({ name: '  化学  ', stage: 'junior_high', subjectKey: 'chemistry' }),
+                body: JSON.stringify({ name: '  几何  ', stage: 'junior_high', subjectKey: 'math' }),
                 headers: { 'Content-Type': 'application/json' },
             });
 
@@ -223,7 +222,7 @@ describe('/api/notebooks', () => {
             const data = await response.json();
 
             expect(response.status).toBe(201);
-            expect(data.name).toBe('化学');
+            expect(data.name).toBe('几何');
         });
     });
 

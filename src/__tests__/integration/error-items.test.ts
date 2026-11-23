@@ -152,17 +152,17 @@ describe('/api/error-items', () => {
 
         it('没有匹配的错题本时新建同名错题本', async () => {
             mocks.mockPrismaErrorItem.findUnique.mockResolvedValue(null);
-            mocks.mockPrismaSubject.findMany.mockResolvedValue([{ id: 'nb-math', name: '数学' }]);
-            mocks.mockPrismaSubject.upsert.mockResolvedValue({ id: 'nb-physics', name: '物理' });
+            mocks.mockPrismaSubject.findMany.mockResolvedValue([{ id: 'nb-math', name: '高中数学' }]);
+            mocks.mockPrismaSubject.upsert.mockResolvedValue({ id: 'nb-junior-math', name: '初二数学竞赛' });
             mocks.mockPrismaErrorItem.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ id: 'e1', ...args.data }));
 
-            await post({ ...baseData, subjectName: '物理' });
+            await post({ ...baseData, subjectName: '初二数学竞赛' });
 
             expect(mocks.mockPrismaSubject.upsert).toHaveBeenCalledWith(expect.objectContaining({
                 // 新错题本学段取用户的教育阶段，学科由名称推断
-                create: { name: '物理', userId: 'user-123', stage: 'junior_high', subjectKey: 'physics' },
+                create: { name: '初二数学竞赛', userId: 'user-123', stage: 'junior_high', subjectKey: 'math' },
             }));
-            expect(mocks.mockPrismaErrorItem.create.mock.calls[0][0].data.subjectId).toBe('nb-physics');
+            expect(mocks.mockPrismaErrorItem.create.mock.calls[0][0].data.subjectId).toBe('nb-junior-math');
         });
 
         it('指定错题本时忽略学科名', async () => {

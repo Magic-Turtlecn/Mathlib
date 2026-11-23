@@ -176,20 +176,20 @@ describe('/api/analyze', () => {
 
         it('错题本的学段 + 学科下的全部知识点作为候选标签交给 AI', async () => {
             mocks.mockPrismaUser.findUnique.mockResolvedValue({ id: 'user-1', educationStage: 'primary', enrollmentYear: 2023 });
-            mocks.mockPrismaSubject.findUnique.mockResolvedValue({ name: '物理错题', userId: 'user-1', stage: 'senior_high', subjectKey: 'physics' });
-            const candidateTags = { subjectName: '物理', tags: ['牛顿第二定律', '动能定理'] };
+            mocks.mockPrismaSubject.findUnique.mockResolvedValue({ name: '初中数学', userId: 'user-1', stage: 'junior_high', subjectKey: 'math' });
+            const candidateTags = { subjectName: '数学', tags: ['勾股定理', '全等三角形'] };
             mockGetNotebookCandidateTags.mockResolvedValue(candidateTags);
             mocks.mockAIService.analyzeImage.mockResolvedValue({ questionText: 'q', answerText: 'a', analysis: 'x', knowledgePoints: [] });
 
             const response = await POST(new Request('http://localhost/api/analyze', {
                 method: 'POST',
-                body: JSON.stringify({ imageBase64: 'data:image/png;base64,test', subjectId: 'nb-physics' }),
+                body: JSON.stringify({ imageBase64: 'data:image/png;base64,test', subjectId: 'nb-math' }),
             }));
 
             expect(response.status).toBe(200);
-            expect(mockGetNotebookCandidateTags).toHaveBeenCalledWith({ stage: 'senior_high', subject: 'physics' });
+            expect(mockGetNotebookCandidateTags).toHaveBeenCalledWith({ stage: 'junior_high', subject: 'math' });
             const args = mocks.mockAIService.analyzeImage.mock.calls[0];
-            expect(args[4]).toBe('物理');
+            expect(args[4]).toBe('数学');
             expect(args[6]).toEqual(candidateTags);
         });
 

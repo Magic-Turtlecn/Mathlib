@@ -45,7 +45,7 @@ function HomeContent() {
     const [notebooks, setNotebooks] = useState<Notebook[]>([]);
     const [autoSelectedNotebookId, setAutoSelectedNotebookId] = useState<string | null>(null);
     // Input mode: "image" for photo upload, "text" for AI solve, "direct" for manual entry
-    const [inputMode, setInputMode] = useState<"image" | "text" | "direct">("image");
+    const [inputMode, setInputMode] = useState<"image" | "text" | "direct">("text");
 
     const targetNotebookId = initialNotebookId || autoSelectedNotebookId;
     const targetNotebook = targetNotebookId ? notebooks.find(n => n.id === targetNotebookId) : undefined;

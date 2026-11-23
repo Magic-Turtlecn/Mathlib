@@ -114,17 +114,17 @@ describe('知识点重新生成', () => {
         });
     });
 
-    it('高中物理错题本取高中物理的全部知识点', async () => {
-        mocks.errorItem.findUnique.mockResolvedValue({ ...item, subject: { name: '物理错题', stage: 'senior_high', subjectKey: 'physics' } });
-        mocks.getScopeTagsFromDB.mockResolvedValue(['牛顿第二定律']);
-        mocks.suggestKnowledgeTags.mockResolvedValue({ tags: ['牛顿第二定律'], difficultyStars: 3 });
-        mocks.knowledgeTag.findMany.mockResolvedValue([{ id: 'tag-n', name: '牛顿第二定律' }]);
+    it('高中数学错题本取高中数学的全部知识点', async () => {
+        mocks.errorItem.findUnique.mockResolvedValue({ ...item, subject: { name: '高中数学', stage: 'senior_high', subjectKey: 'math' } });
+        mocks.getScopeTagsFromDB.mockResolvedValue(['导数']);
+        mocks.suggestKnowledgeTags.mockResolvedValue({ tags: ['导数'], difficultyStars: 3 });
+        mocks.knowledgeTag.findMany.mockResolvedValue([{ id: 'tag-n', name: '导数' }]);
 
         const response = await RETAG_ITEM(new Request('http://localhost', { method: 'POST' }), params('e1'));
 
         expect(response.status).toBe(200);
-        expect(mocks.getScopeTagsFromDB).toHaveBeenCalledWith('physics', 'senior_high');
-        expect(mocks.suggestKnowledgeTags.mock.calls[0][0]).toMatchObject({ subject: '物理', allowedTags: ['牛顿第二定律'] });
+        expect(mocks.getScopeTagsFromDB).toHaveBeenCalledWith('math', 'senior_high');
+        expect(mocks.suggestKnowledgeTags.mock.calls[0][0]).toMatchObject({ subject: '数学', allowedTags: ['导数'] });
     });
 
     it('不在错题本中的题目仍按学生年级取数学知识点', async () => {

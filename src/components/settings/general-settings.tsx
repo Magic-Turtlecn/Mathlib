@@ -3,14 +3,9 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DuplicateThresholdSetting } from "@/components/settings/duplicate-threshold-setting";
-import { GeogebraPreferenceSetting } from "@/components/settings/geogebra-preference-setting";
 import { ImportPreferenceSetting } from "@/components/settings/import-preference-setting";
-import { SvgAnimationPreferenceSetting } from "@/components/settings/svg-animation-preference-setting";
-import { TimeZoneSetting } from "@/components/settings/time-zone-setting";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useTimeZone } from "@/contexts/TimeZoneContext";
 import type { AppConfig } from "@/types/api";
 
 /** AI 识别超时的允许范围（秒） */
@@ -25,38 +20,21 @@ interface GeneralSettingsProps {
     disabled: boolean;
 }
 
-/** 常规设置：界面语言、时区、AI 超时（管理员）以及个人偏好 */
-export function GeneralSettings({ config, setConfig, isAdmin, disabled }: GeneralSettingsProps) {
-    const { t, language, setLanguage } = useLanguage();
-    const { timeZone } = useTimeZone();
+/** 常规设置：AI 超时（管理员）以及导入与查重偏好 */
+export function GeneralSettings({ config, setConfig, isAdmin }: GeneralSettingsProps) {
+    const { t } = useLanguage();
     const setTimeoutSeconds = (seconds: number) => setConfig(prev => ({ ...prev, timeouts: { ...prev.timeouts, analyze: seconds * 1000 } }));
 
     return (
         <div className="space-y-4 border rounded-lg p-4 bg-muted/30">
-            <div className="space-y-2">
-                <Label>{t.settings?.language || "Language"}</Label>
-                <Select value={language} onValueChange={(val: 'zh' | 'en') => setLanguage(val)}>
-                    <SelectTrigger>
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="zh">中文 (Chinese)</SelectItem>
-                        <SelectItem value="en">English</SelectItem>
-                    </SelectContent>
-                </Select>
-            </div>
-
-            <TimeZoneSetting value={config.timeZone ?? timeZone} onChange={(value) => setConfig((current) => ({ ...current, timeZone: value }))} disabled={!isAdmin || disabled} />
-
             {/* AI 超时是全局配置，只有管理员可以修改 */}
             {isAdmin && (
-                <div className="space-y-2 pt-4 border-t">
-                    <Label>{t.settings?.general?.timeoutLabel || "AI Analysis Timeout (Seconds)"}</Label>
+                <div className="space-y-2">
+                    <Label>{t.settings?.general?.timeoutLabel || "AI 识别超时 (秒)"}</Label>
                     <Input
                         type="number"
                         value={config.timeouts?.analyze ? config.timeouts.analyze / 1000 : ''}
                         onChange={(e) => {
-                            // 输入时不限制范围，失去焦点时再校正
                             const val = e.target.value === '' ? 0 : parseInt(e.target.value);
                             setTimeoutSeconds(isNaN(val) ? 0 : val);
                         }}
@@ -69,14 +47,12 @@ export function GeneralSettings({ config, setConfig, isAdmin, disabled }: Genera
                         max={MAX_TIMEOUT_SECONDS}
                     />
                     <p className="text-xs text-muted-foreground">
-                        {t.settings?.general?.timeoutDesc || "Increase this value if you experience frequent timeouts during AI analysis."}
+                        {t.settings?.general?.timeoutDesc || "若题目识别分析经常超时，可适当调大该数值。"}
                     </p>
                 </div>
             )}
 
             <ImportPreferenceSetting />
-            <SvgAnimationPreferenceSetting />
-            <GeogebraPreferenceSetting />
             <DuplicateThresholdSetting />
         </div>
     );

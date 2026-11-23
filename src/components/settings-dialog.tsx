@@ -2,9 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, BarChart3, Bot, Info, Languages, Loader2, MessageSquareText, Settings, Shield, User } from "lucide-react";
+import { AlertTriangle, Bot, Info, Loader2, MessageSquareText, Settings, Sliders } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -15,18 +14,14 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserManagement } from "@/components/admin/user-management";
 import { AboutSettings } from "@/components/settings/about-settings";
-import { AccountSettings } from "@/components/settings/account-settings";
 import { AiProviderSettings } from "@/components/settings/ai-provider-settings";
 import { DangerZoneSettings } from "@/components/settings/danger-zone-settings";
 import { DataBackupSettings } from "@/components/settings/data-backup-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { PromptSettings } from "@/components/settings/prompt-settings";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { apiClient } from "@/lib/api-client";
-import { DEFAULT_TIME_ZONE, isValidTimeZone } from "@/lib/date-time";
 import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import type { Translations } from "@/lib/translations";
@@ -34,9 +29,6 @@ import type { AppConfig } from "@/types/api";
 
 /** 保存前校验当前渠道的必填项，返回错误提示 */
 function validateConfig(config: AppConfig, t: Translations): string | null {
-    if (!isValidTimeZone(config.timeZone ?? DEFAULT_TIME_ZONE)) {
-        return t.settings.general.invalidTimeZone;
-    }
     if (config.aiProvider === 'openai') {
         for (const instance of config.openai?.instances || []) {
             if (!instance.name?.trim()) return t.settings?.ai?.validationNameRequired || "Instance name is required";
@@ -69,11 +61,9 @@ function SettingsTab({ value, icon, label }: SettingsTabProps) {
 }
 
 export function SettingsDialog() {
-    const { setTimeZone } = useTimeZone();
     const { data: session } = useSession();
     const isAdmin = session?.user?.role === 'admin';
     const { t } = useLanguage();
-    const router = useRouter();
     const [open, setOpen] = useState(false);
     const dialogContentRef = useRef<HTMLDivElement>(null);
     const [saving, setSaving] = useState(false);
@@ -145,14 +135,12 @@ export function SettingsDialog() {
                 </DialogHeader>
 
                 <Tabs defaultValue="general" className="w-full">
-                    <TabsList className={`grid w-full grid-cols-4 ${isAdmin ? 'sm:grid-cols-7' : 'sm:grid-cols-4'} gap-1 h-auto`}>
-                        <SettingsTab value="general" icon={<Languages className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.general || "General"} />
-                        <SettingsTab value="account" icon={<User className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.account || "Account"} />
+                    <TabsList className={`grid w-full ${isAdmin ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-3'} gap-1 h-auto`}>
+                        <SettingsTab value="general" icon={<Sliders className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.general || "General"} />
                         {isAdmin && (
                             <>
                                 <SettingsTab value="ai" icon={<Bot className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.ai || "AI Provider"} />
                                 <SettingsTab value="prompts" icon={<MessageSquareText className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.prompts || "Prompts"} />
-                                <SettingsTab value="admin" icon={<Shield className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.admin || "User Management"} />
                             </>
                         )}
                         <SettingsTab value="danger" icon={<AlertTriangle className="h-4 w-4 sm:mr-2" />} label={t.settings?.tabs?.danger || "Danger"} />
@@ -164,39 +152,20 @@ export function SettingsDialog() {
                         {isAdmin && saveButton(t.settings?.save || "Save Settings")}
                     </TabsContent>
 
-                    <TabsContent value="account" className="space-y-4 py-4">
-                        <AccountSettings />
-                    </TabsContent>
-
-                    <TabsContent value="ai" className="space-y-4 py-4">
-                        <AiProviderSettings config={config} setConfig={setConfig} loading={loading} saving={saving} onSave={handleSaveSettings} />
-                    </TabsContent>
-
-                    <TabsContent value="prompts" className="space-y-4 py-4">
-                        <PromptSettings
-                            config={config}
-                            onUpdate={(type, value) => setConfig(prev => ({ ...prev, prompts: { ...prev.prompts, [type]: value } }))}
-                        />
-                        {saveButton(t.settings?.prompts?.save || "Save Prompt Settings")}
-                    </TabsContent>
-
                     {isAdmin && (
-                        <TabsContent value="admin" className="space-y-4 py-4">
-                            <Button
-                                variant="outline"
-                                className="w-full justify-start gap-2"
-                                onClick={() => {
-                                    setOpen(false);
-                                    router.push("/admin");
-                                }}
-                            >
-                                <BarChart3 className="h-4 w-4" />
-                                {t.admin?.dashboard?.title || "Admin Dashboard"}
-                            </Button>
-                            <div className="border-t pt-4">
-                                <UserManagement />
-                            </div>
-                        </TabsContent>
+                        <>
+                            <TabsContent value="ai" className="space-y-4 py-4">
+                                <AiProviderSettings config={config} setConfig={setConfig} loading={loading} saving={saving} onSave={handleSaveSettings} />
+                            </TabsContent>
+
+                            <TabsContent value="prompts" className="space-y-4 py-4">
+                                <PromptSettings
+                                    config={config}
+                                    onUpdate={(type, value) => setConfig(prev => ({ ...prev, prompts: { ...prev.prompts, [type]: value } }))}
+                                />
+                                {saveButton(t.settings?.prompts?.save || "Save Prompt Settings")}
+                            </TabsContent>
+                        </>
                     )}
 
                     <TabsContent value="danger" className="space-y-4 py-4">

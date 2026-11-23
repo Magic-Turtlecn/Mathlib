@@ -9,7 +9,7 @@ import { apiClient } from "@/lib/api-client";
 import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 
-type DangerAction = 'migrateTags' | 'clearPractice' | 'clearErrors' | 'systemReset';
+type DangerAction = 'migrateTags' | 'clearErrors' | 'systemReset';
 
 interface DangerZoneSettingsProps {
     isAdmin: boolean;
@@ -81,14 +81,6 @@ export function DangerZoneSettings({ isAdmin }: DangerZoneSettingsProps) {
         }, t.settings?.clearError || "Failed to migrate tags", false);
     };
 
-    const handleClearPractice = async () => {
-        if (!(await confirmDialog(t.settings?.clearDataConfirm || "Are you sure?", { destructive: true }))) return;
-        await run('clearPractice', async () => {
-            await apiClient.delete("/api/stats/practice/clear");
-            return success;
-        }, failed, true);
-    };
-
     const handleClearErrors = async () => {
         if (!(await confirmDialog(t.settings?.clearErrorDataConfirm || "Are you sure?", { destructive: true }))) return;
         await run('clearErrors', async () => {
@@ -123,14 +115,6 @@ export function DangerZoneSettings({ isAdmin }: DangerZoneSettingsProps) {
                     onClick={handleMigrateTags}
                 />
             )}
-            <ActionCard
-                tone="danger"
-                title={t.settings?.clearData || "Clear Practice Data"}
-                description={t.settings?.clearDataDesc || 'This will permanently delete all practice history. Irreversible.'}
-                busy={running === 'clearPractice'}
-                icon={<Trash2 className="h-4 w-4" />}
-                onClick={handleClearPractice}
-            />
             <ActionCard
                 tone="danger"
                 title={t.settings?.clearErrorData || "Clear Error Data"}

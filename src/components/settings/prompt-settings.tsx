@@ -92,20 +92,20 @@ export function PromptSettings({ config, onUpdate }: PromptSettingsProps) {
                         <div className="space-y-2 border rounded-md p-3 bg-background">
                             <h4 className="text-xs font-medium flex items-center gap-1.5 mb-2">
                                 <Info className="h-3.5 w-3.5" />
-                                {t.settings?.prompts?.variables || "Available Variables"}
+                                {t.settings?.prompts?.variables || "可用模板变量"}
                             </h4>
                             <div className="space-y-1.5">
                                 <VariableInfo
-                                    name="language_instruction"
-                                    description={t.settings?.prompts?.vars?.languageInstruction || "Injects instructions based on target language (e.g., keep English questions in English but analysis in Chinese)."}
+                                    name="knowledge_points_list"
+                                    description="自动注入初中数学（北师大版）对应学段的标准知识点候选列表。"
                                 />
                                 <VariableInfo
-                                    name="knowledge_points_list"
-                                    description={t.settings?.prompts?.vars?.knowledgePointsList || "Injects the standard list of knowledge point tags for the specific subject."}
+                                    name="grade_instruction"
+                                    description="根据学生当前年级自动注入初中数学课标难度与范围约束（避免超纲）。"
                                 />
                                 <VariableInfo
                                     name="provider_hints"
-                                    description={t.settings?.prompts?.vars?.providerHints || "System-injected hints (e.g., enforcing JSON format)."}
+                                    description="底层大模型适配层自动注入的格式规范或防截断指令。"
                                 />
                             </div>
                         </div>
@@ -123,11 +123,11 @@ export function PromptSettings({ config, onUpdate }: PromptSettingsProps) {
                     <div className="space-y-4">
                         <div className="flex justify-between items-center">
                             <Label className="text-base font-semibold">
-                                {t.settings?.prompts?.customSimilar || "Custom Similar Question Template"}
+                                {t.settings?.prompts?.customSimilar || "自定义变式题生成模板"}
                             </Label>
                             <Button variant="outline" size="sm" onClick={() => handleReset('similar')}>
                                 <RotateCcw className="w-4 h-4 mr-2" />
-                                {t.settings?.prompts?.reset || "Reset Default"}
+                                {t.settings?.prompts?.reset || "恢复默认"}
                             </Button>
                         </div>
 
@@ -136,28 +136,32 @@ export function PromptSettings({ config, onUpdate }: PromptSettingsProps) {
                         <div className="space-y-2 border rounded-md p-3 bg-background">
                             <h4 className="text-xs font-medium flex items-center gap-1.5 mb-2">
                                 <Info className="h-3.5 w-3.5" />
-                                {t.settings?.prompts?.variables || "Available Variables"}
+                                {t.settings?.prompts?.variables || "可用模板变量"}
                             </h4>
                             <div className="space-y-1.5">
                                 <VariableInfo
-                                    name="difficulty_level"
-                                    description={t.settings?.prompts?.vars?.difficultyLevel || "Target difficulty level."}
-                                />
-                                <VariableInfo
-                                    name="difficulty_instruction"
-                                    description={t.settings?.prompts?.vars?.difficultyInstruction || "Specific writing instructions for the target difficulty."}
-                                />
-                                <VariableInfo
                                     name="original_question"
-                                    description={t.settings?.prompts?.vars?.originalQuestion || "The full text of the original question."}
+                                    description="原题的完整题干与条件文本。"
                                 />
                                 <VariableInfo
                                     name="knowledge_points"
-                                    description={t.settings?.prompts?.vars?.knowledgePoints || "List of knowledge points to test."}
+                                    description="原题考查的初中数学知识点。"
                                 />
                                 <VariableInfo
-                                    name="language_instruction"
-                                    description={t.settings?.prompts?.vars?.languageInstructionShort || "Language formatting instructions."}
+                                    name="difficulty_level"
+                                    description="生成的变式题目标难度级别（如：容易 / 中等 / 较难 / 压轴）。"
+                                />
+                                <VariableInfo
+                                    name="difficulty_instruction"
+                                    description="对应难度的具体出题规范与要求。"
+                                />
+                                <VariableInfo
+                                    name="figure_instruction"
+                                    description="若原题包含几何配图，注入配图的 SVG 代码及重绘提示。"
+                                />
+                                <VariableInfo
+                                    name="grade_instruction"
+                                    description="初中年级范围约束指令。"
                                 />
                             </div>
                         </div>

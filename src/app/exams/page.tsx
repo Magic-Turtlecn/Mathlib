@@ -15,6 +15,7 @@ import { ExamStatusBadge } from "@/components/exam/exam-status-badge";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { apiClient } from "@/lib/api-client";
+import { frontendLogger } from "@/lib/frontend-logger";
 import type { ExamPaperSummary } from "@/types/api";
 
 export default function ExamsPage() {
@@ -25,12 +26,17 @@ export default function ExamsPage() {
     const [showForm, setShowForm] = useState(false);
 
     useEffect(() => {
+        frontendLogger.info("[ExamsPage]", "Loading exams list...");
         apiClient.get<ExamPaperSummary[]>("/api/exams")
             .then((data) => {
+                frontendLogger.info("[ExamsPage]", "Loaded exams", { count: data.length });
                 setPapers(data);
                 if (data.length === 0) setShowForm(true);
             })
-            .catch(() => setPapers([]));
+            .catch((err) => {
+                frontendLogger.error("[ExamsPage]", "Failed to load exams", { error: String(err) });
+                setPapers([]);
+            });
     }, []);
 
     const difficultyLabels = t.practice.difficulty as Record<string, string>;

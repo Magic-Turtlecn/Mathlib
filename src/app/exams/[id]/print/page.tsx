@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { Download, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,9 +28,40 @@ export default function ExamPrintPage() {
             .catch(() => setPaper(null));
     }, [params.id]);
 
-    if (!paper) return <div className="p-8 text-center">{t.common.loading}</div>;
+    const questions = useMemo(
+        () => (paper ? paper.questions.filter((question) => question.status === "ready" && question.questionText) : []),
+        [paper]
+    );
 
-    const questions = paper.questions.filter((question) => question.status === "ready" && question.questionText);
+    const groupedSections = useMemo(() => {
+        const typeOrders: Record<string, { label: string; order: number }> = {
+            choice: { label: "一、单项选择题", order: 1 },
+            fill_in: { label: "二、填空题", order: 2 },
+            solution: { label: "三、解答题", order: 3 },
+        };
+        const hasTypes = questions.some((q) => q.questionType && typeOrders[q.questionType]);
+        if (!hasTypes) {
+            return [{ title: null, questions }];
+        }
+        const groups: Record<string, typeof questions> = {};
+        for (const q of questions) {
+            const key = q.questionType || "solution";
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(q);
+        }
+        return Object.entries(groups)
+            .sort(([a], [b]) => (typeOrders[a]?.order || 99) - (typeOrders[b]?.order || 99))
+            .map(([key, list], idx) => {
+                const chineseNums = ["一", "二", "三", "四", "五"];
+                const defaultLabel = `${chineseNums[idx] || (idx + 1)}、${typeOrders[key]?.label ? typeOrders[key].label.slice(2) : "题目"}`;
+                return {
+                    title: `${defaultLabel}（共 ${list.length} 题）`,
+                    questions: list,
+                };
+            });
+    }, [questions]);
+
+    if (!paper) return <div className="p-8 text-center">{t.common.loading}</div>;
 
     const downloadHtml = () => {
         if (!sheetRef.current) return;
@@ -77,38 +108,48 @@ export default function ExamPrintPage() {
                     <span>{t.exam.dateLine}：________</span>
                     <span>{t.exam.scoreLine}：________</span>
                 </div>
-                {questions.map((question, index) => (
-                    <section key={question.id} className="exam-question">
-                        <div className="exam-question-head">
-                            <span>{index + 1}.</span>
-                            <span className="exam-source">{t.exam.sourceLabel}: {question.sourceShortId}</span>
-                        </div>
-                        <MarkdownRenderer content={question.questionText!} />
-                        <QuestionFigure svg={question.figureSvg} />
-                        <div className="exam-answer-space" />
-                    </section>
+                {groupedSections.map((sec, sIdx) => (
+                    <div key={sIdx}>
+                        {sec.title && <div className="exam-section-title">{sec.title}</div>}
+                        {sec.questions.map((question) => (
+                            <section key={question.id} className="exam-question">
+                                <div className="exam-question-head">
+                                    <span>{question.order}.</span>
+                                    <span className="exam-source">{t.exam.sourceLabel}: {question.sourceShortId}</span>
+                                </div>
+                                <MarkdownRenderer content={question.questionText!} />
+                                <QuestionFigure svg={question.figureSvg} />
+                                <div className="exam-answer-space" />
+                            </section>
+                        ))}
+                    </div>
                 ))}
                 {includeAnswers && (
                     <section className="exam-answer-key">
                         <h2>{t.exam.answerKey}</h2>
-                        {questions.map((question, index) => (
-                            <div key={question.id} className="exam-question">
-                                <div className="exam-question-head">
-                                    <span>{index + 1}.</span>
-                                    <span className="exam-source">{t.exam.sourceLabel}: {question.sourceShortId}</span>
-                                </div>
-                                {question.answerText && (
-                                    <div>
-                                        <span className="exam-label">{t.exam.answerLabel}：</span>
-                                        <MarkdownRenderer content={question.answerText} />
+                        {groupedSections.map((sec, sIdx) => (
+                            <div key={sIdx}>
+                                {sec.title && <div className="exam-section-title">{sec.title}</div>}
+                                {sec.questions.map((question) => (
+                                    <div key={question.id} className="exam-question">
+                                        <div className="exam-question-head">
+                                            <span>{question.order}.</span>
+                                            <span className="exam-source">{t.exam.sourceLabel}: {question.sourceShortId}</span>
+                                        </div>
+                                        {question.answerText && (
+                                            <div>
+                                                <span className="exam-label">{t.exam.answerLabel}：</span>
+                                                <MarkdownRenderer content={question.answerText} />
+                                            </div>
+                                        )}
+                                        {question.analysis && (
+                                            <div>
+                                                <span className="exam-label">{t.exam.analysisLabel}：</span>
+                                                <MarkdownRenderer content={question.analysis} />
+                                            </div>
+                                        )}
                                     </div>
-                                )}
-                                {question.analysis && (
-                                    <div>
-                                        <span className="exam-label">{t.exam.analysisLabel}：</span>
-                                        <MarkdownRenderer content={question.analysis} />
-                                    </div>
-                                )}
+                                ))}
                             </div>
                         ))}
                     </section>

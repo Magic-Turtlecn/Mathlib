@@ -56,6 +56,9 @@ export interface Notebook {
     };
 }
 
+export const QUESTION_TYPES = ['choice', 'fill_in', 'solution'] as const;
+export type QuestionType = typeof QUESTION_TYPES[number];
+
 export interface ErrorItem {
     id: string;
     shortId?: string | null;
@@ -87,6 +90,7 @@ export interface ErrorItem {
     gradeSemester?: string | null;
     paperLevel?: string | null;
     difficultyStars?: number | null; // 难度星级 1~5
+    questionType?: QuestionType | string | null; // 题型：choice | fill_in | solution
     hasFigure?: boolean;             // 是否有配图
     figureSvg?: string | null;       // AI 重绘的 SVG 配图
 
@@ -200,10 +204,23 @@ export interface PracticeStatsData {
 export interface TagStats {
     tag: string;
     count: number;
+    choiceCount?: number;
+    fillInCount?: number;
+    solutionCount?: number;
+}
+
+export interface QuestionTypeOverallStats {
+    choice: number;
+    fill_in: number;
+    solution: number;
+    total: number;
 }
 
 export interface TagStatsResponse {
     stats: TagStats[];
+    typeStats?: QuestionTypeOverallStats;
+    total?: number;
+    uniqueTags?: number;
 }
 
 export interface TagSuggestionsResponse {
@@ -327,6 +344,22 @@ export type ExamScope = 'unmastered' | 'mastered' | 'all';
 export type ExamPickRule = 'least_practiced' | 'random';
 export type ExamStatus = 'generating' | 'ready' | 'partial' | 'failed';
 
+export interface TagQuota {
+    tagName: string;
+    count: number;
+}
+
+export interface SectionRule {
+    type: QuestionType;
+    totalCount: number;
+    tagQuotas: TagQuota[];
+}
+
+export interface BlueprintConfig {
+    sections: SectionRule[];
+    pickStrategy?: ExamPickRule;
+}
+
 export interface ExamPaperSummary {
     id: string;
     title: string;
@@ -339,6 +372,7 @@ export interface ExamPaperSummary {
     recordedCount: number;
     resultsRecordedAt: string | null;
     createdAt: string;
+    blueprintConfig?: string | null;
 }
 
 export interface ExamQuestionDetail {
@@ -346,6 +380,7 @@ export interface ExamQuestionDetail {
     order: number;
     errorItemId: string | null;
     sourceShortId: string;
+    questionType?: string | null;
     status: 'pending' | 'ready' | 'failed';
     questionText: string | null;
     answerText: string | null;
@@ -372,5 +407,6 @@ export interface ExamPaperDetail {
     requestedCount: number;
     resultsRecordedAt: string | null;
     createdAt: string;
+    blueprintConfig?: string | null;
     questions: ExamQuestionDetail[];
 }

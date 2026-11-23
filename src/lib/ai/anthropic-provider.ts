@@ -5,7 +5,7 @@ import { sanitizeSvgAnimation } from '../svg-animation';
 import { parseLatexFix } from './latex-fix';
 import type { LatexFixInput, LatexFixResult } from './latex-fix';
 import { getAppConfig } from '../config';
-import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, extractJsonObject, parseDifficultyStars, parseFigure } from './schema';
+import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, extractJsonObject, parseDifficultyStars, parseFigure, parseQuestionType } from './schema';
 import { prefetchSubjectTags } from './tag-service';
 import { createLogger } from '../logger';
 import { trimTrailingSlashes } from '../utils';
@@ -91,6 +91,7 @@ function parseQuestionResponse(text: string): ParsedQuestion {
         knowledgePoints: splitKnowledgePoints(extractTag(text, "knowledge_points")),
         requiresImage: extractTag(text, "requires_image")?.toLowerCase().trim() === 'true',
         difficultyStars: parseDifficultyStars(extractTag(text, "difficulty_stars")),
+        questionType: parseQuestionType(extractTag(text, "question_type"), questionText, answerText, analysis),
         ...parseFigure(extractTag(text, "has_figure"), extractTag(text, "figure_svg")),
     };
 

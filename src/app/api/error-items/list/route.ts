@@ -10,6 +10,7 @@ import { shiftCalendarDate } from "@/lib/date-time";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MIN_PAGE_SIZE } from "@/lib/constants/pagination";
 import { isShortId } from "@/lib/short-id";
 import { PRACTICE_RECORD_COUNT, isMasteryStatus, masteryStatusOf, masteryStatusWhere } from "@/lib/mastery-status";
+import { normalizeQuestionType } from "@/lib/question-type";
 
 const logger = createLogger('api:error-items:list');
 
@@ -139,6 +140,12 @@ export async function GET(req: Request) {
             whereClause.paperLevel = paperLevel;
         }
 
+        // Question Type filter
+        const questionType = searchParams.get("questionType");
+        if (questionType && questionType !== "all") {
+            whereClause.questionType = questionType;
+        }
+
         // 将所有 AND 条件合并到 whereClause
         if (andConditions.length > 0) {
             whereClause.AND = andConditions;
@@ -167,6 +174,7 @@ export async function GET(req: Request) {
         return NextResponse.json({
             items: errorItems.map(({ _count, ...item }) => ({
                 ...item,
+                questionType: normalizeQuestionType(item.questionType, item.questionText, item.answerText, item.analysis),
                 masteryStatus: masteryStatusOf(_count.practiceRecords, item.masteryProbability),
             })),
             total,

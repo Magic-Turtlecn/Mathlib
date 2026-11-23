@@ -38,6 +38,7 @@ export default function TagsPage() {
     const { t } = useLanguage();
     usePageTitle(t.tags.title);
     const [stats, setStats] = useState<TagStats[]>([]);
+    const [typeStats, setTypeStats] = useState<{ choice: number; fill_in: number; solution: number; total: number } | null>(null);
     const [loading, setLoading] = useState(true);
 
     // 标签数据 (按学科) - null 表示未加载，[] 表示已加载但无数据
@@ -136,6 +137,9 @@ export default function TagsPage() {
         try {
             const data = await apiClient.get<TagStatsResponse>("/api/tags/stats");
             setStats(data.stats);
+            if (data.typeStats) {
+                setTypeStats(data.typeStats);
+            }
         } catch (error) {
             frontendLogger.error('[Tags]', 'Failed to fetch tag stats', { error });
         } finally {
@@ -491,41 +495,87 @@ export default function TagsPage() {
     // 渲染统计
     const renderStats = () => {
         if (loading) return <div className="text-center py-8">{t.tags?.stats?.loading || "Loading..."}</div>;
-        if (stats.length === 0) return <div className="text-center py-8 text-muted-foreground">{t.tags?.stats?.empty || "No tag usage records yet"}</div>;
+        if (stats.length === 0 && (!typeStats || typeStats.total === 0)) return <div className="text-center py-8 text-muted-foreground">{t.tags?.stats?.empty || "No tag usage records yet"}</div>;
         const maxCount = stats[0]?.count || 1;
         return (
-            <Card>
-                <CardHeader><CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5" />{t.tags?.stats?.frequency || "Tag Usage Frequency (Top 20)"}</CardTitle></CardHeader>
-                <CardContent className="space-y-3">
-                    {stats.slice(0, 20).map((stat) => {
-                        const percentage = (stat.count / maxCount) * 100;
-                        return (
-                            <div
-                                key={stat.tag}
-                                role="button"
-                                tabIndex={0}
-                                className="space-y-1 p-2 -mx-2 rounded-lg hover:bg-muted/50 cursor-pointer transition-colors group"
-                                onClick={() => handleOpenQuestions(stat.tag)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        handleOpenQuestions(stat.tag);
-                                    }
-                                }}
-                                title={t.tags?.viewQuestions || "View related questions"}
-                            >
-                                <div className="flex justify-between items-center text-sm">
-                                    <span className="font-medium group-hover:text-primary transition-colors">{stat.tag}</span>
-                                    <span className="text-muted-foreground">{stat.count} {t.tags?.stats?.count || "times"}</span>
+            <div className="space-y-6">
+                {typeStats && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                        <Card>
+                            <CardHeader className="p-4 pb-2">
+                                <CardTitle className="text-xs text-muted-foreground font-medium">题库总量</CardTitle>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-0">
+                                <div className="text-2xl font-bold">{typeStats.total} <span className="text-xs font-normal text-muted-foreground">题</span></div>
+                            </CardContent>
+                        </Card>
+                        <Card>
+                            <CardHeader className="p-4 pb-2">
+                                <CardTitle className="text-xs text-muted-foreground font-medium">{t.editor?.questionTypeChoice || "选择题"}</CardTitle>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-0">
+                                <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">{typeStats.choice} <span className="text-xs font-normal text-muted-foreground">题</span></div>
+                            </CardContent>
+                        </Card>
+                        <Card>
+                            <CardHeader className="p-4 pb-2">
+                                <CardTitle className="text-xs text-muted-foreground font-medium">{t.editor?.questionTypeFillIn || "填空题"}</CardTitle>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-0">
+                                <div className="text-2xl font-bold text-amber-600 dark:text-amber-400">{typeStats.fill_in} <span className="text-xs font-normal text-muted-foreground">题</span></div>
+                            </CardContent>
+                        </Card>
+                        <Card>
+                            <CardHeader className="p-4 pb-2">
+                                <CardTitle className="text-xs text-muted-foreground font-medium">{t.editor?.questionTypeSolution || "解答题"}</CardTitle>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-0">
+                                <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{typeStats.solution} <span className="text-xs font-normal text-muted-foreground">题</span></div>
+                            </CardContent>
+                        </Card>
+                    </div>
+                )}
+
+                <Card>
+                    <CardHeader><CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5" />{t.tags?.stats?.frequency || "Tag Usage Frequency (Top 20)"}</CardTitle></CardHeader>
+                    <CardContent className="space-y-3">
+                        {stats.slice(0, 20).map((stat) => {
+                            const percentage = (stat.count / maxCount) * 100;
+                            return (
+                                <div
+                                    key={stat.tag}
+                                    role="button"
+                                    tabIndex={0}
+                                    className="space-y-1 p-2 -mx-2 rounded-lg hover:bg-muted/50 cursor-pointer transition-colors group"
+                                    onClick={() => handleOpenQuestions(stat.tag)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                            handleOpenQuestions(stat.tag);
+                                        }
+                                    }}
+                                    title={t.tags?.viewQuestions || "View related questions"}
+                                >
+                                    <div className="flex justify-between items-center text-sm">
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-medium group-hover:text-primary transition-colors">{stat.tag}</span>
+                                            {(stat.choiceCount !== undefined || stat.fillInCount !== undefined || stat.solutionCount !== undefined) && (
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    (选 {stat.choiceCount || 0} · 填 {stat.fillInCount || 0} · 解 {stat.solutionCount || 0})
+                                                </span>
+                                            )}
+                                        </div>
+                                        <span className="text-muted-foreground">{stat.count} {t.tags?.stats?.count || "times"}</span>
+                                    </div>
+                                    <div className="h-2 bg-muted rounded-full overflow-hidden">
+                                        <div className="h-full bg-primary transition-all" style={{ width: `${percentage}%` }} />
+                                    </div>
                                 </div>
-                                <div className="h-2 bg-muted rounded-full overflow-hidden">
-                                    <div className="h-full bg-primary transition-all" style={{ width: `${percentage}%` }} />
-                                </div>
-                            </div>
-                        );
-                    })}
-                </CardContent>
-            </Card>
+                            );
+                        })}
+                    </CardContent>
+                </Card>
+            </div>
         );
     };
 

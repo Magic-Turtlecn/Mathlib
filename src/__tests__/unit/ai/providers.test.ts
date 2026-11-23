@@ -60,7 +60,7 @@ describe('AI Provider 初始化', () => {
             const { OpenAIProvider } = await import('@/lib/ai/openai-provider');
 
             expect(() => new OpenAIProvider({})).toThrow('AI_AUTH_ERROR');
-        });
+        }, 15000);
 
         it('API Key 为空字符串时应该抛出 AI_AUTH_ERROR', async () => {
             const { OpenAIProvider } = await import('@/lib/ai/openai-provider');

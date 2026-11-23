@@ -4,7 +4,7 @@ import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraP
 import { sanitizeSvgAnimation } from '../svg-animation';
 import { parseLatexFix } from './latex-fix';
 import type { LatexFixInput, LatexFixResult } from './latex-fix';
-import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, parseDifficultyStars, parseFigure } from './schema';
+import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, parseDifficultyStars, parseFigure, parseQuestionType } from './schema';
 import { getAppConfig } from '../config';
 import { prefetchSubjectTags } from './tag-service';
 import { createLogger } from '../logger';
@@ -151,6 +151,7 @@ export class GeminiProvider implements AIService {
             knowledgePoints,
             requiresImage,
             difficultyStars: parseDifficultyStars(this.extractTag(text, "difficulty_stars")),
+            questionType: parseQuestionType(this.extractTag(text, "question_type"), questionText, answerText, analysis),
             ...parseFigure(this.extractTag(text, "has_figure"), this.extractTag(text, "figure_svg")),
         };
 

@@ -59,6 +59,15 @@ export function TagQuestionCard({ item, currentTag, onTagClick }: TagQuestionCar
                                 {item.paperLevel} 卷
                             </Badge>
                         )}
+                        {item.questionType && (
+                            <Badge variant="secondary" className="text-[11px] px-1.5 py-0">
+                                {item.questionType === "choice"
+                                    ? (t.editor?.questionTypeChoice || "选择题")
+                                    : item.questionType === "fill_in"
+                                    ? (t.editor?.questionTypeFillIn || "填空题")
+                                    : (t.editor?.questionTypeSolution || "解答题")}
+                            </Badge>
+                        )}
                         <DifficultyStars value={item.difficultyStars} showUnrated={false} />
                     </div>
                     <span className="text-[11px]">

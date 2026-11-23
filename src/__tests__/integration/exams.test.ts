@@ -51,6 +51,7 @@ import { POST as CREATE, GET as LIST } from '@/app/api/exams/route';
 import { GET as DETAIL, DELETE } from '@/app/api/exams/[id]/route';
 import { POST as RESULTS } from '@/app/api/exams/[id]/results/route';
 import { POST as REGENERATE } from '@/app/api/exams/[id]/questions/[questionId]/regenerate/route';
+import { GET as POOL_STATS } from '@/app/api/exams/pool-stats/route';
 import { generateExamPaper } from '@/lib/exam';
 import { getAppTimeZone } from '@/lib/config';
 
@@ -151,6 +152,114 @@ describe('/api/exams', () => {
             expect(tooMany.status).toBe(400);
             expect(badScope.status).toBe(400);
             expect(badRule.status).toBe(400);
+        });
+
+        it('支持蓝图规则创建试卷并保存题目题型', async () => {
+            mocks.subject.findMany.mockResolvedValue([{ id: 's1', name: '数学' }]);
+            mocks.errorItem.findMany.mockResolvedValue([
+                {
+                    id: 'e1',
+                    shortId: 'AAAAAA',
+                    questionType: 'choice',
+                    questionText: '选择题1\nA. 1 B. 2',
+                    tags: [{ name: '勾股定理' }],
+                    knowledgePoints: '["勾股定理"]',
+                    _count: { practiceRecords: 0 },
+                },
+                {
+                    id: 'e2',
+                    shortId: 'BBBBBB',
+                    questionType: 'fill_in',
+                    questionText: '填空题1 ____',
+                    tags: [{ name: '方程' }],
+                    knowledgePoints: '["方程"]',
+                    _count: { practiceRecords: 0 },
+                },
+            ]);
+            mocks.examPaper.create.mockResolvedValue({ id: 'p1', title: '数学', requestedCount: 2, _count: { questions: 2 } });
+
+            const blueprintPayload = {
+                subjectIds: ['s1'],
+                scope: 'all',
+                sections: [
+                    { type: 'choice', totalCount: 1, tagQuotas: [{ tagName: '勾股定理', count: 1 }] },
+                    { type: 'fill_in', totalCount: 1, tagQuotas: [] },
+                ],
+            };
+
+            const response = await CREATE(json('http://localhost/api/exams', 'POST', blueprintPayload));
+            expect(response.status).toBe(201);
+
+            const created = mocks.examPaper.create.mock.calls[0][0].data;
+            expect(created.requestedCount).toBe(2);
+            expect(created.blueprintConfig).toContain('勾股定理');
+            expect(created.questions.create).toHaveLength(2);
+            expect(created.questions.create[0].questionType).toBe('choice');
+            expect(created.questions.create[1].questionType).toBe('fill_in');
+        });
+
+        it('蓝图知识点题目不足时返回 400 且提示配额不足', async () => {
+            mocks.subject.findMany.mockResolvedValue([{ id: 's1', name: '数学' }]);
+            mocks.errorItem.findMany.mockResolvedValue([
+                {
+                    id: 'e1',
+                    shortId: 'AAAAAA',
+                    questionType: 'choice',
+                    questionText: '选择题1',
+                    tags: [{ name: '勾股定理' }],
+                    knowledgePoints: '["勾股定理"]',
+                    _count: { practiceRecords: 0 },
+                },
+            ]);
+
+            const blueprintPayload = {
+                subjectIds: ['s1'],
+                scope: 'all',
+                sections: [
+                    { type: 'choice', totalCount: 2, tagQuotas: [{ tagName: '勾股定理', count: 2 }] },
+                ],
+            };
+
+            const response = await CREATE(json('http://localhost/api/exams', 'POST', blueprintPayload));
+            expect(response.status).toBe(400);
+            const body = await response.json();
+            expect(body.message).toContain('选择题');
+            expect(body.message).toContain('勾股定理');
+        });
+    });
+
+    describe('GET /api/exams/pool-stats', () => {
+        it('返回各题型及知识点库存统计', async () => {
+            mocks.errorItem.findMany.mockResolvedValue([
+                {
+                    id: 'e1',
+                    questionType: 'choice',
+                    questionText: '选择题1',
+                    answerText: 'A',
+                    tags: [{ name: '勾股定理' }],
+                    knowledgePoints: '["勾股定理"]',
+                },
+                {
+                    id: 'e2',
+                    questionType: 'fill_in',
+                    questionText: '填空题1 ____',
+                    answerText: '2',
+                    tags: [{ name: '方程' }],
+                    knowledgePoints: '["方程"]',
+                },
+            ]);
+
+            const req = new Request('http://localhost/api/exams/pool-stats?subjectIds=s1&scope=all');
+            const response = await POOL_STATS(req);
+            expect(response.status).toBe(200);
+
+            const data = await response.json();
+            expect(data.total).toBe(2);
+            expect(data.counts.choice).toBe(1);
+            expect(data.tagCounts.choice['勾股定理']).toBe(1);
+            expect(data.counts.fill_in).toBe(1);
+            expect(data.tagCounts.fill_in['方程']).toBe(1);
+            expect(data.counts.solution).toBe(0);
         });
     });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useTimeZone } from "@/contexts/TimeZoneContext";
@@ -54,6 +54,35 @@ export default function ExamDetailPage() {
         const timer = setTimeout(load, POLL_INTERVAL_MS);
         return () => clearTimeout(timer);
     }, [paper, load]);
+
+    const groupedSections = useMemo(() => {
+        if (!paper) return [];
+        const typeOrders: Record<string, { label: string; order: number }> = {
+            choice: { label: "一、单项选择题", order: 1 },
+            fill_in: { label: "二、填空题", order: 2 },
+            solution: { label: "三、解答题", order: 3 },
+        };
+        const hasTypes = paper.questions.some((q) => q.questionType && typeOrders[q.questionType]);
+        if (!hasTypes) {
+            return [{ title: null, questions: paper.questions }];
+        }
+        const groups: Record<string, typeof paper.questions> = {};
+        for (const q of paper.questions) {
+            const key = q.questionType || "solution";
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(q);
+        }
+        return Object.entries(groups)
+            .sort(([a], [b]) => (typeOrders[a]?.order || 99) - (typeOrders[b]?.order || 99))
+            .map(([key, list], idx) => {
+                const chineseNums = ["一", "二", "三", "四", "五"];
+                const defaultLabel = `${chineseNums[idx] || (idx + 1)}、${typeOrders[key]?.label ? typeOrders[key].label.slice(2) : "题目"}`;
+                return {
+                    title: `${defaultLabel}（共 ${list.length} 题）`,
+                    questions: list,
+                };
+            });
+    }, [paper]);
 
     if (notFound) return <div className="p-8 text-center">{t.exam.notFound}</div>;
     if (!paper) return <PageLoading label={t.common.loading} />;
@@ -170,17 +199,28 @@ export default function ExamDetailPage() {
                     </div>
                 )}
 
-                <div className="space-y-3">
-                    {paper.questions.map((question) => (
-                        <ExamQuestionCard
-                            key={question.id}
-                            paperId={paper.id}
-                            question={question}
-                            editingResult={draft ? draft[question.id] ?? null : undefined}
-                            onResultChange={(result) => setDraft((prev) => (prev ? { ...prev, [question.id]: result } : prev))}
-                            onDeleteAttempt={deleteAttempt}
-                            onRegenerated={load}
-                        />
+                <div className="space-y-6">
+                    {groupedSections.map((section, sIdx) => (
+                        <div key={sIdx} className="space-y-3">
+                            {section.title && (
+                                <div className="flex items-center gap-2 border-b pb-2 pt-2">
+                                    <h2 className="text-base font-bold tracking-tight text-foreground">{section.title}</h2>
+                                </div>
+                            )}
+                            <div className="space-y-3">
+                                {section.questions.map((question) => (
+                                    <ExamQuestionCard
+                                        key={question.id}
+                                        paperId={paper.id}
+                                        question={question}
+                                        editingResult={draft ? draft[question.id] ?? null : undefined}
+                                        onResultChange={(result) => setDraft((prev) => (prev ? { ...prev, [question.id]: result } : prev))}
+                                        onDeleteAttempt={deleteAttempt}
+                                        onRegenerated={load}
+                                    />
+                                ))}
+                            </div>
+                        </div>
                     ))}
                 </div>
 

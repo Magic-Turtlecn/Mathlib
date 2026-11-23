@@ -18,8 +18,38 @@ interface MetaFieldsProps {
 export function MetaFields({ data, paperLevel, onChange }: MetaFieldsProps) {
     const { t } = useLanguage();
 
+    const currentType = data.questionType || "solution";
+    const typeOptions = [
+        { value: "choice", label: t.editor?.questionTypes?.choice || "选择题" },
+        { value: "fill_in", label: t.editor?.questionTypes?.fill_in || "填空题" },
+        { value: "solution", label: t.editor?.questionTypes?.solution || "解答题" },
+    ] as const;
+
     return (
         <>
+            <div className="space-y-2">
+                <Label>{t.editor?.questionType || "题型"}</Label>
+                <div className="grid grid-cols-3 gap-2">
+                    {typeOptions.map((opt) => {
+                        const active = currentType === opt.value;
+                        return (
+                            <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => onChange({ questionType: opt.value })}
+                                className={`rounded-md border py-2 text-xs font-medium transition-colors ${
+                                    active
+                                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                                        : "border-border bg-background text-muted-foreground hover:bg-muted"
+                                }`}
+                            >
+                                {opt.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <Label>{t.editor.gradeSemester || "Grade/Semester"}</Label>

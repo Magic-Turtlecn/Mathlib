@@ -80,6 +80,7 @@ interface ImportData {
         gradeSemester: string | null;
         paperLevel: string | null;
         difficultyStars?: number | null; // 旧版导出文件没有该字段
+        questionType?: string | null;    // choice | fill_in | solution
         hasFigure?: boolean;             // 旧版导出文件没有该字段
         figureSvg?: string | null;       // 旧版导出文件没有该字段
         // 以下字段 version 2 起导入，version 1 文件中即使有也按同样规则处理
@@ -402,6 +403,7 @@ export async function POST(req: Request) {
                         gradeSemester: item.gradeSemester,
                         paperLevel: item.paperLevel ?? getDefaultPaperLevel(difficultyStars),
                         difficultyStars,
+                        questionType: item.questionType || 'solution',
                         hasFigure: item.hasFigure === true || sanitizeFigureSvg(item.figureSvg) !== null,
                         figureSvg: sanitizeFigureSvg(item.figureSvg),
                         geogebraCommands: typeof item.geogebraCommands === 'string' && item.geogebraCommands ? item.geogebraCommands : null,

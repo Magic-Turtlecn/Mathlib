@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { sanitizeFigureSvg } from '../figure-svg';
+import { inferQuestionType } from '../question-type';
 
 /**
  * Zod schema for validating AI-parsed questions
@@ -20,6 +21,7 @@ export const ParsedQuestionSchema = z.object({
     knowledgePoints: z.array(z.string()).max(5, "知识点最多 5 个"),
     requiresImage: z.boolean().optional().default(false), // 题目是否依赖图片（如几何题）
     difficultyStars: z.number().int().min(1).max(5).nullable().optional(), // 难度星级 1~5，AI 未给出时为空
+    questionType: z.enum(["choice", "fill_in", "solution"]).optional().default("solution"), // choice | fill_in | solution
     hasFigure: z.boolean().optional(), // 题目是否带配图
     figureSvg: z.string().nullable().optional(), // AI 重绘的 SVG 配图（已净化）
 });
@@ -163,4 +165,29 @@ export interface FigureResult {
 export function parseFigure(hasFigureRaw: string | null | undefined, figureSvgRaw: string | null | undefined): FigureResult {
     const figureSvg = sanitizeFigureSvg(figureSvgRaw);
     return { hasFigure: hasFigureRaw?.trim().toLowerCase() === 'true' || figureSvg !== null, figureSvg };
+}
+
+/**
+ * 解析题型标签为标准三分类：choice（选择题）/ fill_in（填空题）/ solution（解答题）
+ * 若未明确给出题型标签，则基于题干与答案特征进行启发式推断
+ */
+export function parseQuestionType(
+    value: unknown,
+    questionText?: string | null,
+    answerText?: string | null,
+    analysis?: string | null
+): 'choice' | 'fill_in' | 'solution' {
+    if (typeof value === 'string') {
+        const trimmed = value.trim().toLowerCase();
+        if (trimmed.includes('choice') || trimmed.includes('选择') || trimmed.includes('单选') || trimmed.includes('多选')) {
+            return 'choice';
+        }
+        if (trimmed.includes('fill') || trimmed.includes('填空')) {
+            return 'fill_in';
+        }
+        if (trimmed.includes('solution') || trimmed.includes('解答') || trimmed.includes('证明') || trimmed.includes('计算')) {
+            return 'solution';
+        }
+    }
+    return inferQuestionType(questionText, answerText, analysis);
 }

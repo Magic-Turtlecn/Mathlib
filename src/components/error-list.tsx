@@ -6,6 +6,7 @@ import { GitCompareArrows, Inbox, ListChecks, Printer, Search } from "lucide-rea
 import { ErrorItemCard } from "@/components/error-list/error-item-card";
 import { FilterMenu } from "@/components/error-list/filter-menu";
 import { PaperLevelFilter } from "@/components/error-list/paper-level-filter";
+import { QuestionTypeFilter } from "@/components/error-list/question-type-filter";
 import { ErrorListSelectionBar } from "@/components/error-list-selection-bar";
 import { KnowledgeFilter } from "@/components/knowledge-filter";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +22,7 @@ import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { locateByShortId } from "@/lib/short-id-client";
 import { isShortId } from "@/lib/short-id-format";
-import type { ErrorListFilters, PaperLevelFilter as PaperLevel, TimeFilter } from "@/lib/error-list-filters";
+import type { ErrorListFilters, PaperLevelFilter as PaperLevel, QuestionTypeFilter as QuestionType, TimeFilter } from "@/lib/error-list-filters";
 import type { ErrorItem, PaginatedResponse } from "@/types/api";
 
 interface ErrorListProps {
@@ -45,6 +46,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [gradeFilter, setGradeFilter] = useState("");
     const [chapterFilter, setChapterFilter] = useState("");
     const [paperLevelFilter, setPaperLevelFilter] = useState<PaperLevel>("all");
+    const [questionTypeFilter, setQuestionTypeFilter] = useState<QuestionType>("all");
     const [selectedTag, setSelectedTag] = useState<string | null>(null);
     // 分页状态
     const [page, setPage] = useState(1);
@@ -59,7 +61,8 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const filters: ErrorListFilters = useMemo(() => ({
         subjectId, search, mastery: "all", timeRange: timeFilter, tag: selectedTag,
         gradeSemester: gradeFilter, chapter: chapterFilter, paperLevel: paperLevelFilter,
-    }), [subjectId, search, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter]);
+        questionType: questionTypeFilter,
+    }), [subjectId, search, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter, questionTypeFilter]);
 
     const handleFilterChange = ({ gradeSemester, chapter, tag }: KnowledgeFilterChange) => {
         if (gradeSemester !== undefined) setGradeFilter(gradeSemester);
@@ -191,6 +194,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                 <div className="w-full sm:w-auto">
                     <KnowledgeFilter gradeSemester={gradeFilter} tag={selectedTag} onFilterChange={handleFilterChange} subjectName={subjectName} />
                 </div>
+                <QuestionTypeFilter value={questionTypeFilter} onChange={setQuestionTypeFilter} />
                 <PaperLevelFilter value={paperLevelFilter} onChange={setPaperLevelFilter} />
             </div>
 

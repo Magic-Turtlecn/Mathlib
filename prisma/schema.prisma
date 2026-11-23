@@ -122,6 +122,7 @@ model ErrorItem {
   gradeSemester    String? // e.g. "Junior High Grade 2, 1st Semester"
   paperLevel       String? // e.g. "A", "B", "Other"
   difficultyStars  Int?    // 难度星级 1~5（参考高思导引星级），未评定时为空
+  questionType     String? @default("solution") // choice | fill_in | solution
   hasFigure        Boolean @default(false) // 识别时判断题目是否有配图
   figureSvg        String? // AI 用 SVG 重绘的题目配图（已净化），显示和打印时使用
   lastPractice     String? // 最近一次生成的举一反三题目与解答（JSON），再次进入练习页时直接显示
@@ -195,6 +196,7 @@ model ExamPaper {
   requestedCount Int
   subjectIds String   // JSON 数组
   tagNames   String?  // JSON 数组
+  blueprintConfig String? // 组卷规则配置 JSON (各题型抽题数及必选知识点配额)
   resultsRecordedAt DateTime?
 
   questions  ExamQuestion[]
@@ -213,6 +215,7 @@ model ExamQuestion {
   errorItemId   String?
   errorItem     ErrorItem? @relation(fields: [errorItemId], references: [id], onDelete: SetNull)
   sourceShortId String     // 来源题目短 ID 快照，原题删除后仍保留
+  questionType  String?    // choice | fill_in | solution 快照
   status        String     @default("pending") // pending | ready | failed
   questionText  String?
   answerText    String?

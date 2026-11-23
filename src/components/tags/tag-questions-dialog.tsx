@@ -40,11 +40,12 @@ export function TagQuestionsDialog({
     const [items, setItems] = useState<ErrorItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [page, setPage] = useState(1);
+    const [selectedQuestionType, setSelectedQuestionType] = useState<string>("all");
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(0);
     const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-    const fetchQuestions = useCallback(async (tag: string, targetPage: number) => {
+    const fetchQuestions = useCallback(async (tag: string, targetPage: number, qType: string = "all") => {
         setLoading(true);
         try {
             const params = new URLSearchParams({
@@ -52,6 +53,9 @@ export function TagQuestionsDialog({
                 page: targetPage.toString(),
                 pageSize: PAGE_SIZE.toString(),
             });
+            if (qType !== "all") {
+                params.set("questionType", qType);
+            }
             const response = await apiClient.get<PaginatedResponse<ErrorItem>>(
                 `/api/error-items/list?${params.toString()}`
             );
@@ -71,23 +75,24 @@ export function TagQuestionsDialog({
         }
     }, []);
 
-    // 标签改变或打开时重置并加载
+    // 标签改变、筛选题型或打开时重置并加载
     useEffect(() => {
         if (open && tagName) {
             // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开弹窗或更换标签时重置页码并加载
             setPage(1);
-            fetchQuestions(tagName, 1);
+            fetchQuestions(tagName, 1, selectedQuestionType);
         } else if (!open) {
             setItems([]);
             setTotal(0);
             setTotalPages(0);
+            setSelectedQuestionType("all");
         }
-    }, [open, tagName, fetchQuestions]);
+    }, [open, tagName, selectedQuestionType, fetchQuestions]);
 
     const handlePageChange = (newPage: number) => {
         setPage(newPage);
         if (tagName) {
-            fetchQuestions(tagName, newPage);
+            fetchQuestions(tagName, newPage, selectedQuestionType);
         }
         if (scrollContainerRef.current) {
             scrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
@@ -126,6 +131,24 @@ export function TagQuestionsDialog({
                     <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
                         {loading ? (t.tags?.questionsDialog?.loading || "Loading questions...") : dialogSubtitle}
                     </DialogDescription>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                        {[
+                            { value: "all", label: t.filter?.all || "全部" },
+                            { value: "choice", label: t.editor?.questionTypeChoice || "选择题" },
+                            { value: "fill_in", label: t.editor?.questionTypeFillIn || "填空题" },
+                            { value: "solution", label: t.editor?.questionTypeSolution || "解答题" },
+                        ].map((tab) => (
+                            <Button
+                                key={tab.value}
+                                variant={selectedQuestionType === tab.value ? "secondary" : "ghost"}
+                                size="sm"
+                                className="h-7 text-xs px-2.5 rounded-full"
+                                onClick={() => setSelectedQuestionType(tab.value)}
+                            >
+                                {tab.label}
+                            </Button>
+                        ))}
+                    </div>
                 </DialogHeader>
 
                 {/* 滚动内容区域 */}

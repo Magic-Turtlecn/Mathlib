@@ -30,6 +30,37 @@ export interface ExamSelection {
     pickRule?: ExamPickRule;
 }
 
+export interface BlueprintTagQuota {
+    tagName: string;
+    count: number;
+}
+
+export interface BlueprintSection {
+    type: 'choice' | 'fill_in' | 'solution';
+    totalCount: number;
+    tagQuotas: BlueprintTagQuota[];
+}
+
+export interface BlueprintSelection {
+    subjectIds: string[];
+    scope: ExamScope;
+    pickRule?: ExamPickRule;
+    sections: BlueprintSection[];
+}
+
+export interface SelectedExamQuestionItem {
+    id: string;
+    shortId: string;
+    questionType: 'choice' | 'fill_in' | 'solution';
+    questionText: string | null;
+    answerText: string | null;
+    analysis: string | null;
+    figureSvg: string | null;
+}
+
+import { inferQuestionType, normalizeQuestionType } from "@/lib/question-type";
+export { inferQuestionType, normalizeQuestionType };
+
 /** 构造抽题条件：限定错题本、掌握范围，可选按知识点标签 */
 export function buildSourceWhere(userId: string, selection: ExamSelection): Prisma.ErrorItemWhereInput {
     const where: Prisma.ErrorItemWhereInput = {
@@ -66,16 +97,203 @@ export function pickLeastPracticed<T extends { practiceCount: number }>(items: T
         .slice(0, count);
 }
 
-/** 按抽题规则选取原题，练习次数为该题的全部举一反三记录数 */
-export async function selectSourceItems(userId: string, selection: ExamSelection) {
+/** 按抽题规则选取原题，练习次数为该题的全部练习/举一反三记录数 */
+export async function selectSourceItems(userId: string, selection: ExamSelection): Promise<SelectedExamQuestionItem[]> {
     const candidates = await prisma.errorItem.findMany({
         where: buildSourceWhere(userId, selection),
-        select: { id: true, shortId: true, _count: { select: { practiceRecords: true } } },
+        select: {
+            id: true,
+            shortId: true,
+            questionType: true,
+            questionText: true,
+            answerText: true,
+            analysis: true,
+            figureSvg: true,
+            _count: { select: { practiceRecords: true } },
+        },
     });
-    const items = candidates.map(({ _count, ...item }) => ({ ...item, practiceCount: _count.practiceRecords }));
-    return (selection.pickRule ?? DEFAULT_EXAM_PICK_RULE) === 'random'
+    const items = candidates.map(({ _count, ...item }) => ({
+        ...item,
+        questionType: (item.questionType as 'choice' | 'fill_in' | 'solution') || inferQuestionType(item.questionText, item.answerText),
+        practiceCount: _count.practiceRecords,
+    }));
+    const picked = (selection.pickRule ?? DEFAULT_EXAM_PICK_RULE) === 'random'
         ? sampleItems(items, selection.count)
         : pickLeastPracticed(items, selection.count);
+
+    return picked.map((item) => ({
+        id: item.id,
+        shortId: item.shortId!,
+        questionType: item.questionType,
+        questionText: item.questionText,
+        answerText: item.answerText,
+        analysis: item.analysis,
+        figureSvg: item.figureSvg,
+    }));
+}
+
+/**
+ * 按照精细蓝图规则抽取题目：
+ * 1. 严格满足每个题型中各个指定知识点的题量要求（must-include tags with exact counts）；
+ * 2. 补齐该题型剩余数量；
+ * 3. 题库题目不足时返回精准错误提示。
+ */
+export async function selectSourceItemsByBlueprint(
+    userId: string,
+    selection: BlueprintSelection
+): Promise<SelectedExamQuestionItem[]> {
+    const where: Prisma.ErrorItemWhereInput = {
+        userId,
+        subjectId: { in: selection.subjectIds },
+        shortId: { not: null },
+    };
+    if (selection.scope === 'unmastered') {
+        where.NOT = masteryStatusWhere('mastered');
+    } else if (selection.scope === 'mastered') {
+        where.AND = [masteryStatusWhere('mastered')];
+    }
+
+    const rawCandidates = await prisma.errorItem.findMany({
+        where,
+        select: {
+            id: true,
+            shortId: true,
+            questionType: true,
+            questionText: true,
+            answerText: true,
+            analysis: true,
+            figureSvg: true,
+            tags: { select: { name: true } },
+            knowledgePoints: true,
+            _count: { select: { practiceRecords: true } },
+        },
+    });
+
+    const candidates = rawCandidates.map((c) => {
+        const tagNamesList = parseTagNames(c);
+        return {
+            ...c,
+            effectiveType: normalizeQuestionType(c.questionType, c.questionText, c.answerText, c.analysis),
+            tagNamesSet: new Set(tagNamesList),
+            practiceCount: c._count.practiceRecords,
+        };
+    });
+
+    const result: SelectedExamQuestionItem[] = [];
+    const usedIds = new Set<string>();
+    const pickRule = selection.pickRule ?? DEFAULT_EXAM_PICK_RULE;
+
+    for (const section of selection.sections) {
+        if (section.totalCount <= 0) continue;
+
+        // 当前题型可用池（排除已选题目）
+        const pool = candidates.filter((c) => c.effectiveType === section.type && !usedIds.has(c.id));
+        const sectionSelected: typeof pool = [];
+
+        // 1. 先满足知识点配额
+        for (const quota of section.tagQuotas) {
+            if (quota.count <= 0) continue;
+
+            const matched = pool.filter((c) => c.tagNamesSet.has(quota.tagName) && !sectionSelected.some((s) => s.id === c.id));
+            if (matched.length < quota.count) {
+                const typeName = section.type === 'choice' ? '选择题' : section.type === 'fill_in' ? '填空题' : '解答题';
+                throw new Error(`INSUFFICIENT_TAG_QUESTIONS:${typeName}:${quota.tagName}:${matched.length}:${quota.count}`);
+            }
+
+            const picked = pickRule === 'random'
+                ? sampleItems(matched, quota.count)
+                : pickLeastPracticed(matched, quota.count);
+
+            for (const item of picked) {
+                sectionSelected.push(item);
+            }
+        }
+
+        // 2. 补齐该题型剩余配额
+        const remainingCount = section.totalCount - sectionSelected.length;
+        if (remainingCount > 0) {
+            const availableRemaining = pool.filter((c) => !sectionSelected.some((s) => s.id === c.id));
+            if (availableRemaining.length < remainingCount) {
+                const typeName = section.type === 'choice' ? '选择题' : section.type === 'fill_in' ? '填空题' : '解答题';
+                const totalAvailable = sectionSelected.length + availableRemaining.length;
+                throw new Error(`INSUFFICIENT_TYPE_QUESTIONS:${typeName}:${totalAvailable}:${section.totalCount}`);
+            }
+
+            const pickedRemaining = pickRule === 'random'
+                ? sampleItems(availableRemaining, remainingCount)
+                : pickLeastPracticed(availableRemaining, remainingCount);
+
+            for (const item of pickedRemaining) {
+                sectionSelected.push(item);
+            }
+        }
+
+        // 写入结果列表并标记使用
+        for (const item of sectionSelected) {
+            usedIds.add(item.id);
+            result.push({
+                id: item.id,
+                shortId: item.shortId!,
+                questionType: section.type,
+                questionText: item.questionText,
+                answerText: item.answerText,
+                analysis: item.analysis,
+                figureSvg: item.figureSvg,
+            });
+        }
+    }
+
+    return result;
+}
+
+/**
+ * 统计指定范围题库的题型与知识点题量分布（供抽屉规则界面实时预检）
+ */
+export async function getExamPoolStats(userId: string, subjectIds: string[], scope: ExamScope = 'all') {
+    const where: Prisma.ErrorItemWhereInput = {
+        userId,
+        subjectId: { in: subjectIds },
+        shortId: { not: null },
+    };
+    if (scope === 'unmastered') {
+        where.NOT = masteryStatusWhere('mastered');
+    } else if (scope === 'mastered') {
+        where.AND = [masteryStatusWhere('mastered')];
+    }
+
+    const items = await prisma.errorItem.findMany({
+        where,
+        select: {
+            id: true,
+            questionType: true,
+            questionText: true,
+            answerText: true,
+            tags: { select: { name: true } },
+            knowledgePoints: true,
+        },
+    });
+
+    const counts: Record<'choice' | 'fill_in' | 'solution', number> = {
+        choice: 0,
+        fill_in: 0,
+        solution: 0,
+    };
+    const tagCounts: Record<'choice' | 'fill_in' | 'solution', Record<string, number>> = {
+        choice: {},
+        fill_in: {},
+        solution: {},
+    };
+
+    for (const item of items) {
+        const type = normalizeQuestionType(item.questionType, item.questionText, item.answerText);
+        counts[type] = (counts[type] || 0) + 1;
+        const tags = parseTagNames(item);
+        for (const tag of tags) {
+            tagCounts[type][tag] = (tagCounts[type][tag] || 0) + 1;
+        }
+    }
+
+    return { total: items.length, counts, tagCounts };
 }
 
 /** 根据原题全部生成完成情况得出试卷状态 */

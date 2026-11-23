@@ -17,6 +17,7 @@ import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
 import { MAX_SVG_ANIMATION_LENGTH, sanitizeSvgAnimation } from "@/lib/svg-animation";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { getAppTimeZone } from "@/lib/config";
+import { inferQuestionType } from "@/lib/question-type";
 
 const logger = createLogger('api:error-items');
 
@@ -37,6 +38,7 @@ const importSchema = z.object({
     gradeSemester: z.string().max(100).nullish(),
     paperLevel: z.string().max(30).nullish(),
     difficultyStars: z.number().int().min(1).max(5).nullish(),
+    questionType: z.enum(['choice', 'fill_in', 'solution']).nullish(),
     hasFigure: z.boolean().optional(),
     figureSvg: z.string().max(MAX_FIGURE_SVG_LENGTH).nullish(),
     geogebraCommands: z.string().nullish(),
@@ -192,6 +194,7 @@ export async function POST(req: Request) {
                         gradeSemester: finalGradeSemester,
                         paperLevel: paperLevel ?? getDefaultPaperLevel(difficultyStars),
                         difficultyStars: difficultyStars ?? null,
+                        questionType: body.questionType || inferQuestionType(questionText, answerText, analysis),
                         hasFigure,
                         figureSvg,
                         geogebraCommands: geogebraCommands || null,

@@ -9,6 +9,7 @@ import { findParentTagIdForGrade } from "@/lib/tag-recognition";
 import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { sanitizeSvgAnimation } from "@/lib/svg-animation";
+import { normalizeQuestionType } from "@/lib/question-type";
 
 const logger = createLogger('api:error-items:id');
 
@@ -50,7 +51,10 @@ export async function GET(
             return forbidden("Not authorized to access this item");
         }
 
-        return NextResponse.json(errorItem);
+        return NextResponse.json({
+            ...errorItem,
+            questionType: normalizeQuestionType(errorItem.questionType, errorItem.questionText, errorItem.answerText, errorItem.analysis),
+        });
     } catch (error) {
         logger.error({ error }, 'Error fetching item');
         return internalError("Failed to fetch error item");
@@ -77,7 +81,7 @@ export async function PUT(
         }
 
         const body = await req.json();
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId,  wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, svgAnimation } = body;
+        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation } = body;
         // 难度星级：1~5 的整数，null 表示清除
         if (difficultyStars !== undefined && difficultyStars !== null
             && !(Number.isInteger(difficultyStars) && difficultyStars >= 1 && difficultyStars <= 5)) {
@@ -129,6 +133,9 @@ export async function PUT(
         if (geogebraCommands !== undefined) updateData.geogebraCommands = geogebraCommands || null;
         if (svgAnimation !== undefined) updateData.svgAnimation = sanitizeSvgAnimation(svgAnimation);
         if (difficultyStars !== undefined) updateData.difficultyStars = difficultyStars;
+        if (questionType !== undefined && (questionType === null || ['choice', 'fill_in', 'solution'].includes(questionType))) {
+            updateData.questionType = questionType;
+        }
 
         // 处理 knowledgePoints (标签)
         if (knowledgePoints !== undefined) {

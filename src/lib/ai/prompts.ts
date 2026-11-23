@@ -197,6 +197,13 @@ ${FIGURE_SVG_RULES}
 ${DIFFICULTY_STARS_RULES}
 </difficulty_stars>
 
+<question_type>
+判断题目类型，严格填写以下三者之一：
+- choice：选择题（含单选、多选，题干中包含 A/B/C/D 候选项或答案为选项字母）
+- fill_in：填空题（题干中包含填空下划线、括号占位符，或只需填写简短数值/代数式）
+- solution：解答题（包含详细解题步骤、计算证明、综合大题）
+</question_type>
+
 <mistake_analysis>
 如果图片中包含错误解答，请分析错误可能发生在哪一步、为什么错、导致了什么后果；如果没有错误解答，请留空。
 </mistake_analysis>
@@ -636,6 +643,13 @@ export const DEFAULT_REANSWER_TEMPLATE = `【角色与核心任务 (ROLE AND COR
 只填写 1 到 5 之间的一个整数，表示题目难度星级。
 ${DIFFICULTY_STARS_RULES}
 </difficulty_stars>
+
+<question_type>
+判断题目类型，严格填写以下三者之一：
+- choice：选择题（含单选、多选，题干中包含 A/B/C/D 候选项或答案为选项字母）
+- fill_in：填空题（题干中包含填空下划线、括号占位符，或只需填写简短数值/代数式）
+- solution：解答题（包含详细解题步骤、计算证明、综合大题）
+</question_type>
 
 【!!! 关键格式与内容约束 (CRITICAL RULES) !!!】
 1. **格式严格**：必须严格包含上述 8 个 XML 标签，不要输出其他内容。

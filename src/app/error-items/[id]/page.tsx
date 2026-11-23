@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, FileQuestion, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, FileQuestion, Trash2 } from "lucide-react";
 import { DifficultyStars } from "@/components/difficulty-stars";
 import { GeogebraSection } from "@/components/error-detail/geogebra-section";
 import { ImageViewer } from "@/components/error-detail/image-viewer";
@@ -11,10 +11,7 @@ import { MarkdownFieldCard } from "@/components/error-detail/markdown-field-card
 import { NotesCard } from "@/components/error-detail/notes-card";
 import { QuestionCard } from "@/components/error-detail/question-card";
 import { ToggleImage } from "@/components/error-detail/toggle-image";
-import { WrongAnswerCard } from "@/components/error-detail/wrong-answer-card";
 import { FixLatexButton } from "@/components/fix-latex-button";
-import { MasteryPanel } from "@/components/mastery-panel";
-import { MasteryStatusBadge } from "@/components/mastery-status-badge";
 import { RegenerateAnswerButton } from "@/components/regenerate-answer-button";
 import { ShortIdBadge } from "@/components/short-id-badge";
 import { SvgAnimationExplainer } from "@/components/svg-animation-explainer";
@@ -27,7 +24,6 @@ import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { usePageTitle } from "@/lib/page-title";
 import type { ErrorItemDetail } from "@/components/error-detail/types";
-import type { MasteryStatus } from "@/lib/mastery-status";
 import type { UserProfile } from "@/types/api";
 
 export default function ErrorDetailPage() {
@@ -45,8 +41,6 @@ export default function ErrorDetailPage() {
     const [geogebraEnabled, setGeogebraEnabled] = useState(false);
     // SVG 动画讲解默认开启，用户可在设置中关闭
     const [svgAnimationEnabled, setSvgAnimationEnabled] = useState(true);
-    // 复习状态由举一反三记录和掌握概率决定，随掌握面板的数据更新
-    const [masteryStatus, setMasteryStatus] = useState<MasteryStatus | null>(null);
     const [savingDifficulty, setSavingDifficulty] = useState(false);
 
     const fetchItem = useCallback(async (id: string) => {
@@ -138,25 +132,18 @@ export default function ErrorDetailPage() {
             <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8 md:py-8">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <Link href={item.subjectId ? `/notebooks/${item.subjectId}` : "/notebooks"}>
+                        <Link href="/notebooks">
                             <Button variant="ghost" size="icon" className="-ml-2">
                                 <ArrowLeft className="h-5 w-5" />
                             </Button>
                         </Link>
-                        <h1 className="text-2xl font-bold tracking-tight">{t.detail.title}</h1>
+                        <h1 className="text-2xl font-bold tracking-tight">{t.detail?.title || "题目详情"}</h1>
                         <ShortIdBadge shortId={item.shortId} />
                         <DifficultyStars size="md" value={item.difficultyStars} onChange={handleDifficultyChange} disabled={savingDifficulty} />
                     </div>
 
                     <div className="flex flex-wrap gap-2">
                         <FixLatexButton errorItemId={item.id} fields={item} onDone={updateItem} />
-                        <Link href={`/practice?id=${item.id}`}>
-                            <Button variant="outline" size="sm">
-                                <RefreshCw className="mr-2 h-4 w-4" />
-                                {t.detail.practice}
-                            </Button>
-                        </Link>
-                        {masteryStatus && <MasteryStatusBadge status={masteryStatus} className="h-8 self-center px-3" />}
                         <Button variant="ghost" size="sm" onClick={deleteItem} className="text-red-600 hover:text-red-700 hover:bg-red-50">
                             <Trash2 className="mr-2 h-4 w-4" />
                             {t.detail.delete || "Delete"}
@@ -166,15 +153,13 @@ export default function ErrorDetailPage() {
 
                 <QuestionCard item={item} educationStage={educationStage} saveFields={saveFields} onUpdate={updateItem} reload={reload} onEnlarge={setViewerImageUrl} />
 
-                <MasteryPanel errorItemId={item.id} onMasteryStatusChange={setMasteryStatus} />
-
                 <div className="grid gap-6 lg:grid-cols-2">
                     <MarkdownFieldCard
                         title={t.detail.correctAnswer}
                         value={item.answerText}
                         onSave={(answerText) => saveFields({ answerText })}
                         logLabel="answer"
-                        rows={5}
+                        rows={10}
                         placeholder="Enter answer..."
                         cardClassName="border-primary/20"
                         titleClassName="text-primary"
@@ -187,26 +172,14 @@ export default function ErrorDetailPage() {
                             </div>
                         )}
                     </MarkdownFieldCard>
-                    <WrongAnswerCard item={item} saveFields={saveFields} onEnlarge={setViewerImageUrl} />
-                </div>
 
-                <div className="grid gap-6 lg:grid-cols-2">
                     <MarkdownFieldCard
                         title={t.detail.analysis}
                         value={item.analysis}
                         onSave={(analysis) => saveFields({ analysis })}
                         logLabel="analysis"
-                        rows={12}
+                        rows={10}
                         placeholder="Enter analysis..."
-                    />
-                    <MarkdownFieldCard
-                        title={t.detail?.mistakeAnalysis || "Mistake Analysis"}
-                        value={item.mistakeAnalysis}
-                        onSave={(mistakeAnalysis) => saveFields({ mistakeAnalysis })}
-                        logLabel="mistake analysis"
-                        rows={8}
-                        editorLabel={t.editor?.mistakeAnalysis || "Mistake Cause Analysis"}
-                        emptyText={t.detail?.noMistakeAnalysis || "No mistake analysis yet."}
                     />
                 </div>
 

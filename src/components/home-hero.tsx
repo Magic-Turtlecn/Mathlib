@@ -3,16 +3,12 @@
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { BookOpen, CalendarCheck, ListChecks, Target } from "lucide-react";
+import { BookOpen, FileText, Target } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 
 interface HomeHeroProps {
-    notebookCount: number;
     itemCount: number;
-    /** 今日待复习的错题数，加载完成前为 null */
-    dueCount: number | null;
-    /** 从错题本页进入时的目标错题本名称 */
     targetNotebook?: string;
 }
 
@@ -37,8 +33,8 @@ function StatTile({ href, icon: Icon, label, value }: StatTileProps) {
     );
 }
 
-/** 首页顶部欢迎区：问候语 + 错题本/错题数量 + 今日待复习 */
-export function HomeHero({ notebookCount, itemCount, dueCount, targetNotebook }: HomeHeroProps) {
+/** 首页顶部欢迎区：问候语 + 题目总数与题库入口 */
+export function HomeHero({ itemCount, targetNotebook }: HomeHeroProps) {
     const { t, language } = useLanguage();
     const { data: session } = useSession();
     // 问候语依赖本地时间，服务端渲染时返回 null，避免两端渲染不一致
@@ -62,7 +58,9 @@ export function HomeHero({ notebookCount, itemCount, dueCount, targetNotebook }:
                     <h1 className="text-xl font-bold tracking-tight md:text-2xl">
                         {greeting}{name && `${language === "zh" ? "，" : ", "}${name}`}
                     </h1>
-                    <p className="max-w-md text-sm text-white/80">{t.home.heroSubtitle}</p>
+                    <p className="max-w-md text-sm text-white/80">
+                        {t.home?.heroSubtitle || "录入数学题目，智能解析与知识点归类"}
+                    </p>
                     {targetNotebook && (
                         <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
                             <Target className="h-3.5 w-3.5" />
@@ -71,10 +69,9 @@ export function HomeHero({ notebookCount, itemCount, dueCount, targetNotebook }:
                     )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 md:w-96">
-                    <StatTile href="/notebooks" icon={BookOpen} label={t.home.notebookCount} value={notebookCount} />
-                    <StatTile href="/notebooks" icon={ListChecks} label={t.home.itemCount} value={itemCount} />
-                    <StatTile href="/review" icon={CalendarCheck} label={t.home.dueCount} value={dueCount} />
+                <div className="grid grid-cols-2 gap-3 md:w-64">
+                    <StatTile href="/notebooks" icon={BookOpen} label="题库题目" value={itemCount} />
+                    <StatTile href="/exams" icon={FileText} label="试卷管理" value={null} />
                 </div>
             </div>
         </section>

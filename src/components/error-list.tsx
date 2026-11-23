@@ -22,7 +22,6 @@ import { frontendLogger } from "@/lib/frontend-logger";
 import { locateByShortId } from "@/lib/short-id-client";
 import { isShortId } from "@/lib/short-id-format";
 import type { ErrorListFilters, PaperLevelFilter as PaperLevel, TimeFilter } from "@/lib/error-list-filters";
-import type { MasteryStatus } from "@/lib/mastery-status";
 import type { ErrorItem, PaginatedResponse } from "@/types/api";
 
 interface ErrorListProps {
@@ -42,7 +41,6 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [items, setItems] = useState<ErrorItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
-    const [masteryFilter, setMasteryFilter] = useState<"all" | MasteryStatus>("all");
     const [timeFilter, setTimeFilter] = useState<TimeFilter>("all");
     const [gradeFilter, setGradeFilter] = useState("");
     const [chapterFilter, setChapterFilter] = useState("");
@@ -59,9 +57,9 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [isDeleting, setIsDeleting] = useState(false);
 
     const filters: ErrorListFilters = useMemo(() => ({
-        subjectId, search, mastery: masteryFilter, timeRange: timeFilter, tag: selectedTag,
+        subjectId, search, mastery: "all", timeRange: timeFilter, tag: selectedTag,
         gradeSemester: gradeFilter, chapter: chapterFilter, paperLevel: paperLevelFilter,
-    }), [subjectId, search, masteryFilter, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter]);
+    }), [subjectId, search, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter]);
 
     const handleFilterChange = ({ gradeSemester, chapter, tag }: KnowledgeFilterChange) => {
         if (gradeSemester !== undefined) setGradeFilter(gradeSemester);
@@ -170,7 +168,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                     />
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    <FilterMenu mastery={masteryFilter} timeRange={timeFilter} onMasteryChange={setMasteryFilter} onTimeRangeChange={setTimeFilter} />
+                    <FilterMenu timeRange={timeFilter} onTimeRangeChange={setTimeFilter} />
                     <Button variant="outline" size="sm" className="h-10" onClick={() => router.push(`/print-preview?${buildErrorListParams(filters).toString()}`)}>
                         <Printer className="mr-2 h-4 w-4" />
                         {t.notebook?.exportPrint || "Export for Print"}

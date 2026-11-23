@@ -24,14 +24,9 @@ function PreviewCard({ title, children, className }: { title: string; children: 
     );
 }
 
-/** 校对页右侧：题目、答案、解析与错因分析的渲染预览 */
+/** 校对页右侧：题目、答案与解析的渲染预览 */
 export function PreviewPanel({ data, children }: PreviewPanelProps) {
     const { t } = useLanguage();
-    const statusLabels = {
-        wrong_attempt: t.editor.mistakeStatuses?.wrongAttempt || "Wrong attempt",
-        not_attempted: t.editor.mistakeStatuses?.notAttempted || "Not attempted",
-        unknown: t.editor.mistakeStatuses?.unknown || "Unknown",
-    };
 
     return (
         <div className="space-y-6">
@@ -48,24 +43,6 @@ export function PreviewPanel({ data, children }: PreviewPanelProps) {
 
             <PreviewCard title={t.editor.preview?.analysis || "Analysis Preview"}>
                 <MarkdownRenderer content={data.analysis} />
-            </PreviewCard>
-
-            <PreviewCard title={t.editor.preview?.mistakeAnalysis || "Mistake Analysis Preview"} className="space-y-3 text-sm">
-                <div className="text-muted-foreground">
-                    {t.editor.mistakeStatus || "Attempt Status"}：{statusLabels[data.mistakeStatus as keyof typeof statusLabels] ?? statusLabels.unknown}
-                </div>
-                {data.wrongAnswerText && (
-                    <div>
-                        <div className="font-medium mb-1">{t.editor.wrongAnswerText || "Wrong Answer / Work"}</div>
-                        <MarkdownRenderer content={data.wrongAnswerText} />
-                    </div>
-                )}
-                {data.mistakeAnalysis && (
-                    <div>
-                        <div className="font-medium mb-1">{t.editor.mistakeAnalysis || "Mistake Cause Analysis"}</div>
-                        <MarkdownRenderer content={data.mistakeAnalysis} />
-                    </div>
-                )}
             </PreviewCard>
         </div>
     );

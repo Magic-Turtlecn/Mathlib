@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { Loader2, RefreshCw, Save } from "lucide-react";
 import { GeogebraDraft } from "@/components/correction-editor/geogebra-draft";
 import { MetaFields } from "@/components/correction-editor/meta-fields";
-import { MistakeFields } from "@/components/correction-editor/mistake-fields";
 import { PreviewPanel } from "@/components/correction-editor/preview-panel";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { TagInput } from "@/components/tag-input";
@@ -18,7 +17,6 @@ import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { calculateGrade } from "@/lib/grade-calculator";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
-import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { getReanswerErrorMessage } from "@/lib/reanswer-error";
 import { buildReanswerRequestBody } from "@/lib/reanswer-request";
@@ -100,9 +98,9 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 answerText: result.answerText,
                 analysis: result.analysis,
                 knowledgePoints: result.knowledgePoints,
-                wrongAnswerText: result.wrongAnswerText || "",
-                mistakeAnalysis: result.mistakeAnalysis || "",
-                mistakeStatus: normalizeMistakeStatusForSave(result.mistakeStatus, result.wrongAnswerText),
+                wrongAnswerText: "",
+                mistakeAnalysis: "",
+                mistakeStatus: "unknown",
                 // 重新解题给出星级时更新，否则保留原星级
                 difficultyStars: result.difficultyStars ?? prev.difficultyStars,
             }));
@@ -116,14 +114,18 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
     };
 
     const handleSave = async () => {
-        if (!data.subjectId) {
-            toast.warning(t.editor.messages?.selectNotebook || "Please select a notebook");
-            return;
-        }
         if (isSaving) return; // 防止重复点击
         setIsSaving(true);
         try {
-            await onSave({ ...data, paperLevel, mistakeStatus: normalizeMistakeStatusForSave(data.mistakeStatus, data.wrongAnswerText) });
+            const subjectId = data.subjectId || (notebooks.length > 0 ? notebooks[0].id : undefined);
+            await onSave({
+                ...data,
+                subjectId,
+                paperLevel,
+                mistakeStatus: "unknown",
+                wrongAnswerText: "",
+                mistakeAnalysis: "",
+            });
         } finally {
             setIsSaving(false);
         }
@@ -210,8 +212,6 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                         <Label>{t.editor.analysis}</Label>
                         <MarkdownEditor value={data.analysis} onChange={(analysis) => update({ analysis })} className="min-h-[200px] font-mono text-sm" placeholder={markdownPlaceholder} />
                     </div>
-
-                    <MistakeFields data={data} onChange={update} />
                 </div>
 
                 {/* 右侧：预览区 */}

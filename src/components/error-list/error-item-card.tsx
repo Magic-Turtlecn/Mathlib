@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { DifficultyStars } from "@/components/difficulty-stars";
-import { MASTERY_STATUS_BORDER, MasteryStatusBadge } from "@/components/mastery-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,7 +11,6 @@ import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { formatDateTime } from "@/lib/date-time";
 import { getItemTags } from "@/lib/item-tags";
 import { cleanMarkdown } from "@/lib/markdown-utils";
-import { getMistakeStatusLabel } from "@/lib/mistake-status";
 import type { ErrorItem } from "@/types/api";
 
 /** 卡片默认显示的知识点个数，其余折叠 */
@@ -35,14 +33,13 @@ function summarize(questionText: string | null | undefined): string {
     return text.length > SUMMARY_LENGTH ? text.substring(0, SUMMARY_LENGTH) + "..." : text;
 }
 
-/** 错题列表中的一张卡片：复习状态、摘要、作答状态、星级和知识点 */
+/** 题目列表卡片：编号、摘要、星级和知识点 */
 export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, selectedTag, onTagClick }: ErrorItemCardProps) {
-    const { t, language } = useLanguage();
+    const { t } = useLanguage();
     const { timeZone } = useTimeZone();
     const [tagsExpanded, setTagsExpanded] = useState(false);
     const tags = getItemTags(item);
     const hiddenCount = tags.length - VISIBLE_TAGS;
-    const status = item.masteryStatus ?? "new";
 
     return (
         <div className="relative animate-in fade-in duration-300">
@@ -60,28 +57,29 @@ export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, sele
                 </div>
             )}
             <Link href={selectMode ? "#" : `/error-items/${item.id}`} onClick={(e) => selectMode && e.preventDefault()}>
-                <Card className={`h-full cursor-pointer gap-2 rounded-2xl border-l-4 pt-4 transition-all hover:-translate-y-0.5 hover:shadow-md ${MASTERY_STATUS_BORDER[status]} ${selectMode && selected ? "ring-2 ring-primary" : "hover:border-primary/40"}`}>
+                <Card className={`h-full cursor-pointer gap-2 rounded-2xl border pt-4 transition-all hover:-translate-y-0.5 hover:shadow-md ${selectMode && selected ? "ring-2 ring-primary" : "hover:border-primary/40"}`}>
                     <CardHeader className="pb-0">
-                        <div className={`flex justify-between items-start ${selectMode ? "pl-7" : ""}`}>
-                            <MasteryStatusBadge status={status} />
-                            <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                                {typeof item.masteryProbability === "number" && (
-                                    <span title={t.mastery.probability}>{Math.round(item.masteryProbability * 100)}%</span>
+                        <div className={`flex justify-between items-center ${selectMode ? "pl-7" : ""}`}>
+                            <div className="flex items-center gap-2">
+                                {item.shortId ? (
+                                    <Badge variant="outline" className="font-mono text-xs">
+                                        ID: {item.shortId}
+                                    </Badge>
+                                ) : (
+                                    <Badge variant="outline" className="text-xs">
+                                        题目
+                                    </Badge>
                                 )}
-                                {item.shortId && <span className="font-mono">{item.shortId}</span>}
+                                <DifficultyStars value={item.difficultyStars} showUnrated={false} />
+                            </div>
+                            <span className="text-xs text-muted-foreground">
                                 {formatDateTime(item.createdAt, "MM/dd", timeZone)}
                             </span>
                         </div>
                     </CardHeader>
                     <CardContent>
-                        <div className="text-sm line-clamp-3">{summarize(item.questionText)}</div>
-                        <div className="flex flex-wrap items-center gap-2 mt-3">
-                            <Badge variant="secondary" className="text-xs">
-                                {getMistakeStatusLabel(item.mistakeStatus, language)}
-                            </Badge>
-                            <DifficultyStars value={item.difficultyStars} showUnrated={false} />
-                        </div>
-                        <div className="flex flex-wrap gap-2 mt-3">
+                        <div className="text-sm line-clamp-3 mt-1">{summarize(item.questionText)}</div>
+                        <div className="flex flex-wrap gap-2 mt-4">
                             {(tagsExpanded ? tags : tags.slice(0, VISIBLE_TAGS)).map((tag) => (
                                 <Badge
                                     key={tag}

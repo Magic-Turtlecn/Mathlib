@@ -48,7 +48,7 @@ export default function TagsPage() {
     const [customTags, setCustomTags] = useState<Array<{ id: string; name: string; subject: string; parentName?: string }>>([]);
 
     // 新建标签表单
-    const [newTagSubject, setNewTagSubject] = useState<SubjectKey>("math");
+    const newTagSubject: SubjectKey = "math";
     const [newTagGrade, setNewTagGrade] = useState<string>(""); // 年级ID
     const [gradeOptions, setGradeOptions] = useState<Array<{ id: string; name: string }>>([]);
     const [newTagName, setNewTagName] = useState("");
@@ -252,60 +252,83 @@ export default function TagsPage() {
 
     // 渲染标准标签库
     const renderStandardTags = () => {
+        const tags = tagsBySubject.math;
+
+        if (tags === null) {
+            return (
+                <div className="text-center py-8 text-muted-foreground">
+                    <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
+                    {t.common?.loading || "Loading..."}
+                </div>
+            );
+        }
+
+        const systemNodes = tags.filter(t => t.isSystem);
+
+        if (systemNodes.length === 0) {
+            return (
+                <div className="text-center py-8 text-muted-foreground">
+                    {t.tags?.stats?.empty || "No tag usage records yet"}
+                </div>
+            );
+        }
+
         return (
-            <>
-                {SUBJECTS.map(({ key, name }) => {
-                    const subjectName = (t.tags?.subjects as Record<string, string | undefined> | undefined)?.[key] || name;
-                    const isExpanded = expandedNodes[`subject-${key}`];
-                    const tags = tagsBySubject[key];
+            <div className="space-y-4">
+                {systemNodes.map((gradeNode) => {
+                    const isExpanded = expandedNodes[gradeNode.id] ?? true; // 默认展开各年级
+                    const visibleChildren = gradeNode.children.filter(c => c.isSystem);
 
                     return (
-                        <Card key={key} className="mb-4">
+                        <Card key={gradeNode.id}>
                             <CardHeader
                                 className="cursor-pointer hover:bg-muted/50 transition-colors flex flex-row items-center justify-between py-4"
-                                onClick={() => {
-                                    toggleNode(`subject-${key}`);
-                                    if (tags === null) fetchTags(key);
-                                }}
+                                onClick={() => toggleNode(gradeNode.id)}
                             >
-                                <CardTitle className="text-lg flex items-center gap-2">
-                                    {isExpanded ? <ChevronDown className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
-                                    {subjectName}
+                                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                                    {isExpanded ? (
+                                        <ChevronDown className="h-4 w-4" />
+                                    ) : (
+                                        <ChevronRight className="h-4 w-4" />
+                                    )}
+                                    <span>{gradeNode.name}</span>
+                                    <span className="text-xs font-normal text-muted-foreground">
+                                        ({visibleChildren.length} 个章节)
+                                    </span>
                                 </CardTitle>
-                                <span className="text-sm text-muted-foreground">
-                                    {isExpanded ? (t.common?.collapse || "Collapse") : (t.common?.expand || "Expand")}
+                                <span className="text-xs text-muted-foreground">
+                                    {isExpanded ? (t.common?.collapse || "收起") : (t.common?.expand || "展开")}
                                 </span>
                             </CardHeader>
                             {isExpanded && (
                                 <CardContent className="space-y-4 pt-0">
-                                    {tags === null ? (
-                                        <div className="text-center py-4 text-muted-foreground">
-                                            <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2" />
-                                            Loading...
-                                        </div>
-                                    ) : tags.filter(t => t.isSystem).length === 0 ? (
-                                        <div className="text-center py-4 text-muted-foreground">
-                                            {t.tags?.stats?.empty || "No tag usage records yet"}
-                                        </div>
-                                    ) : (
-                                        tags.filter(t => t.isSystem).map(node => renderTreeNode(node))
-                                    )}
+                                    {visibleChildren.map(chapterNode => renderTreeNode(chapterNode, 1))}
                                 </CardContent>
                             )}
                         </Card>
                     );
                 })}
-            </>
+            </div>
         );
     };
 
     // 渲染自定义标签
     const renderCustomTags = () => {
-        const groupedBySubject = customTags.reduce((acc, tag) => {
-            if (!acc[tag.subject]) acc[tag.subject] = [];
-            acc[tag.subject].push(tag);
+        const mathCustomTags = customTags.filter(t => t.subject === "math" || !t.subject);
+
+        // Group by parentName (or "General")
+        const groupedByParent = mathCustomTags.reduce((acc, tag) => {
+            const groupName = tag.parentName || "通用";
+            if (!acc[groupName]) acc[groupName] = [];
+            acc[groupName].push(tag);
             return acc;
         }, {} as Record<string, typeof customTags>);
+
+        const groupKeys = Object.keys(groupedByParent).sort((a, b) => {
+            if (a === "通用") return 1;
+            if (b === "通用") return -1;
+            return a.localeCompare(b, "zh");
+        });
 
         return (
             <div className="space-y-6">
@@ -313,17 +336,8 @@ export default function TagsPage() {
                     <CardHeader><CardTitle>{t.tags?.custom?.addTitle || "Add Custom Tag"}</CardTitle></CardHeader>
                     <CardContent>
                         <div className="flex gap-3 flex-wrap">
-                            <Select value={newTagSubject} onValueChange={(v) => setNewTagSubject(v as SubjectKey)}>
-                                <SelectTrigger className="w-[120px]"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    {SUBJECTS.map(({ key, name }) => (
-                                        <SelectItem key={key} value={key}>{(t.tags?.subjects as Record<string, string | undefined> | undefined)?.[key] || name}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-
                             <Select value={newTagGrade} onValueChange={setNewTagGrade}>
-                                <SelectTrigger className="w-[140px]">
+                                <SelectTrigger className="w-[160px]">
                                     <SelectValue placeholder={t.tags?.custom?.selectGrade || "Select Grade"} />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -352,62 +366,44 @@ export default function TagsPage() {
                     </CardContent>
                 </Card>
 
-                {customTags.length === 0 ? (
+                {mathCustomTags.length === 0 ? (
                     <Card><CardContent className="py-12 text-center text-muted-foreground">
                         {t.tags?.custom?.empty || "No custom tags yet, click above to add!"}
                     </CardContent></Card>
                 ) : (
-                    SUBJECTS.map(({ key, name }) => {
-                        const tags = groupedBySubject[key];
-                        if (!tags?.length) return null;
-
-                        // Group by parentName (or "General")
-                        const groupedByParent = tags.reduce((acc, tag) => {
-                            const groupName = tag.parentName || "通用";
-                            if (!acc[groupName]) acc[groupName] = [];
-                            acc[groupName].push(tag);
-                            return acc;
-                        }, {} as Record<string, typeof customTags>);
-
-                        // Sort groups keys to put "General" last or first? Let's put regular names first.
-                        const groupKeys = Object.keys(groupedByParent).sort((a, b) => {
-                            if (a === "通用") return 1;
-                            if (b === "通用") return -1;
-                            return a.localeCompare(b, "zh");
-                        });
-
-                        return (
-                            <Card key={key}>
-                                <CardHeader><CardTitle className="text-lg">{(t.tags?.subjects as Record<string, string | undefined> | undefined)?.[key] || name} ({tags.length})</CardTitle></CardHeader>
-                                <CardContent className="space-y-4">
-                                    {groupKeys.map(groupName => (
-                                        <div key={groupName} className="space-y-2">
-                                            {groupName !== "通用" && (
-                                                <h4 className="text-sm font-semibold text-muted-foreground border-b pb-1 mb-2">{groupName}</h4>
-                                            )}
-                                            {groupName === "通用" && groupKeys.length > 1 && (
-                                                <h4 className="text-sm font-semibold text-muted-foreground border-b pb-1 mb-2">{t.tags?.otherGroup || "Other"}</h4>
-                                            )}
-                                            <div className="flex flex-wrap gap-2">
-                                                {groupedByParent[groupName].map((tag) => (
-                                                    <Badge key={tag.id} variant="secondary" className="px-3 py-1.5 text-sm">
-                                                        {tag.name}
-                                                        <button
-                                                            onClick={() => handleRemoveCustomTag(tag.id, tag.name, key)}
-                                                            className="ml-2 hover:text-destructive transition-colors"
-                                                            title={t.common?.delete || "Delete"}
-                                                        >
-                                                            <Trash2 className="h-3 w-3" />
-                                                        </button>
-                                                    </Badge>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    ))}
-                                </CardContent>
-                            </Card>
-                        );
-                    })
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="text-base font-semibold">
+                                自定义知识点 ({mathCustomTags.length})
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-4">
+                            {groupKeys.map(groupName => (
+                                <div key={groupName} className="space-y-2">
+                                    {groupName !== "通用" && (
+                                        <h4 className="text-sm font-semibold text-muted-foreground border-b pb-1 mb-2">{groupName}</h4>
+                                    )}
+                                    {groupName === "通用" && groupKeys.length > 1 && (
+                                        <h4 className="text-sm font-semibold text-muted-foreground border-b pb-1 mb-2">{t.tags?.otherGroup || "Other"}</h4>
+                                    )}
+                                    <div className="flex flex-wrap gap-2">
+                                        {groupedByParent[groupName].map((tag) => (
+                                            <Badge key={tag.id} variant="secondary" className="px-3 py-1.5 text-sm">
+                                                {tag.name}
+                                                <button
+                                                    onClick={() => handleRemoveCustomTag(tag.id, tag.name, "math")}
+                                                    className="ml-2 hover:text-destructive transition-colors"
+                                                    title={t.common?.delete || "Delete"}
+                                                >
+                                                    <Trash2 className="h-3 w-3" />
+                                                </button>
+                                            </Badge>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                        </CardContent>
+                    </Card>
                 )}
             </div>
         );

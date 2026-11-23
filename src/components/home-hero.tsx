@@ -49,7 +49,8 @@ export function HomeHero({ notebookCount, itemCount, dueCount, targetNotebook }:
         : hour < 12 ? t.home.greetingMorning
             : hour < 18 ? t.home.greetingAfternoon
                 : t.home.greetingEvening;
-    const name = session?.user?.name || session?.user?.email || "";
+    const isSingleUser = process.env.NEXT_PUBLIC_SINGLE_USER !== "false";
+    const name = isSingleUser ? "" : (session?.user?.name || session?.user?.email || "");
 
     return (
         <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-500 to-violet-500 p-5 text-white shadow-lg shadow-indigo-500/20 md:p-7">

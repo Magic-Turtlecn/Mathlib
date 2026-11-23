@@ -1,6 +1,7 @@
 /**
  * 通用题目数据包解析工具 (Question Package Parser)
  * 允许用户将任何外部 AI Agent 输出的结构化数据直接粘贴导入，无需配置 API。
+ * 支持单道题对象以及多道题数组（批量识别与一键录入）。
  */
 
 export interface ParsedQuestionPackage {
@@ -50,119 +51,251 @@ export function normalizePaperLevel(val: unknown): "a" | "b" | "other" | undefin
 }
 
 /**
- * 提取可能是 JSON 对象的字符串
+ * 校验并转换单个原始对象为 ParsedQuestionPackage
  */
-function extractJsonString(text: string): string | null {
-    const trimmed = text.trim();
+export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const raw = obj as Record<string, unknown>;
 
-    // 1. 尝试直接是 JSON
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-        return trimmed;
+    // 提取题目文字：支持多种别名
+    const questionText = (
+        raw.questionText ||
+        raw.question ||
+        raw.stem ||
+        raw.title ||
+        ""
+    ).toString().trim();
+
+    // 至少要有题干
+    if (!questionText) return null;
+
+    // 提取答案与解析
+    const answerText = (
+        raw.answerText ||
+        raw.answer ||
+        raw.result ||
+        ""
+    ).toString().trim();
+
+    const analysis = (
+        raw.analysis ||
+        raw.solution ||
+        raw.explanation ||
+        ""
+    ).toString().trim();
+
+    // 额外字段校验：确保不是任意无意义的 JSON
+    const hasExtraFields = (
+        raw.knowledgePoints ||
+        raw.tags ||
+        raw.gradeSemester ||
+        raw.grade ||
+        raw.difficultyStars ||
+        raw.stars ||
+        raw.difficulty ||
+        raw.paperLevel ||
+        raw.level
+    );
+
+    if (!answerText && !analysis && !hasExtraFields) {
+        return null;
     }
 
-    // 2. 尝试从 markdown 代码块提取 ```json ... ``` 或 ``` ... ```
-    const codeBlockMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-    if (codeBlockMatch && codeBlockMatch[1]) {
-        const inside = codeBlockMatch[1].trim();
-        if (inside.startsWith("{") && inside.endsWith("}")) {
-            return inside;
-        }
+    // 知识点标签提取
+    let knowledgePoints: string[] = [];
+    const rawTags = raw.knowledgePoints || raw.tags;
+    if (Array.isArray(rawTags)) {
+        knowledgePoints = rawTags.map(t => String(t).trim()).filter(Boolean);
+    } else if (typeof rawTags === "string" && rawTags.trim()) {
+        knowledgePoints = rawTags.split(/[,，、\n]/).map(t => t.trim()).filter(Boolean);
     }
 
-    // 3. 尝试寻找最外层的 { 和 }
-    const firstBrace = text.indexOf("{");
-    const lastBrace = text.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-        return text.slice(firstBrace, lastBrace + 1);
+    // 难度星级
+    let difficultyStars: number | undefined;
+    const rawStars = raw.difficultyStars ?? raw.stars ?? raw.difficulty;
+    if (typeof rawStars === "number" && rawStars >= 1 && rawStars <= 5) {
+        difficultyStars = Math.round(rawStars);
+    } else if (typeof rawStars === "string") {
+        const parsed = parseInt(rawStars, 10);
+        if (!isNaN(parsed) && parsed >= 1 && parsed <= 5) difficultyStars = parsed;
     }
 
-    return null;
+    return {
+        questionText,
+        answerText,
+        analysis,
+        gradeSemester: normalizeGradeSemester(raw.gradeSemester || raw.grade),
+        paperLevel: normalizePaperLevel(raw.paperLevel || raw.level),
+        difficultyStars,
+        knowledgePoints,
+        subject: typeof raw.subject === "string" ? raw.subject.trim() : "数学",
+    };
 }
 
 /**
- * 尝试将输入文本解析为结构化题包。如果无法识别或不符合题包特征则返回 null
+ * 高级容错：从任意文本中提取所有平衡的顶级 JSON 对象
+ * 能够完美容错以下各种常见用户复制/外部 AI 输出场景：
+ * 1. 复制漏选了开头的 [ 或结尾的 ]（如常见鼠标拖选截断场景）；
+ * 2. 外部模型输出了多段并列的 {...}, {...} 未包裹外层数组；
+ * 3. 混杂了各种文字说明或 Markdown 标签；
+ * 4. 连续的 Markdown 代码块或嵌套结构。
  */
-export function tryParseQuestionPackage(rawText: string): ParsedQuestionPackage | null {
-    if (!rawText || typeof rawText !== "string") return null;
+export function extractTopLevelJsonObjects(text: string): unknown[] {
+    const results: unknown[] = [];
+    let depth = 0;
+    let inString = false;
+    let escape = false;
+    let startIndex = -1;
 
-    const jsonStr = extractJsonString(rawText);
-    if (!jsonStr) return null;
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
 
+        if (escape) {
+            escape = false;
+            continue;
+        }
+
+        if (char === '\\') {
+            escape = true;
+            continue;
+        }
+
+        if (char === '"') {
+            inString = !inString;
+            continue;
+        }
+
+        if (inString) continue;
+
+        if (char === '{') {
+            if (depth === 0) {
+                startIndex = i;
+            }
+            depth++;
+        } else if (char === '}') {
+            depth--;
+            if (depth === 0 && startIndex !== -1) {
+                const sub = text.slice(startIndex, i + 1);
+                try {
+                    const parsed = JSON.parse(sub);
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        results.push(parsed);
+                    }
+                } catch {
+                    // ignore invalid JSON
+                }
+                startIndex = -1;
+            }
+        }
+    }
+
+    return results;
+}
+
+/**
+ * 尝试从字符串中解析 JSON，无论是单对象还是数组
+ */
+function tryParseJson(str: string): unknown {
+    const trimmed = str.trim();
+    if (!trimmed) return null;
     try {
-        const obj = JSON.parse(jsonStr);
-        if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-
-        // 提取题目文字：支持多种别名
-        const questionText = (
-            obj.questionText ||
-            obj.question ||
-            obj.stem ||
-            obj.title ||
-            ""
-        ).toString().trim();
-
-        // 至少要有题干
-        if (!questionText) return null;
-
-        // 提取答案与解析
-        const answerText = (
-            obj.answerText ||
-            obj.answer ||
-            obj.result ||
-            ""
-        ).toString().trim();
-
-        const analysis = (
-            obj.analysis ||
-            obj.solution ||
-            obj.explanation ||
-            ""
-        ).toString().trim();
-
-        // 如果既没有答案也没有解析，且没有标签、年级等，大概率只是个普通 JSON 对象
-        const hasExtraFields = (
-            obj.knowledgePoints ||
-            obj.tags ||
-            obj.gradeSemester ||
-            obj.grade ||
-            obj.difficultyStars ||
-            obj.difficulty
-        );
-
-        if (!answerText && !analysis && !hasExtraFields) {
-            return null;
-        }
-
-        // 知识点标签提取
-        let knowledgePoints: string[] = [];
-        const rawTags = obj.knowledgePoints || obj.tags;
-        if (Array.isArray(rawTags)) {
-            knowledgePoints = rawTags.map(t => String(t).trim()).filter(Boolean);
-        } else if (typeof rawTags === "string" && rawTags.trim()) {
-            knowledgePoints = rawTags.split(/[,，、\n]/).map(t => t.trim()).filter(Boolean);
-        }
-
-        // 难度星级
-        let difficultyStars: number | undefined;
-        const rawStars = obj.difficultyStars ?? obj.stars ?? obj.difficulty;
-        if (typeof rawStars === "number" && rawStars >= 1 && rawStars <= 5) {
-            difficultyStars = Math.round(rawStars);
-        } else if (typeof rawStars === "string") {
-            const parsed = parseInt(rawStars, 10);
-            if (!isNaN(parsed) && parsed >= 1 && parsed <= 5) difficultyStars = parsed;
-        }
-
-        return {
-            questionText,
-            answerText,
-            analysis,
-            gradeSemester: normalizeGradeSemester(obj.gradeSemester || obj.grade),
-            paperLevel: normalizePaperLevel(obj.paperLevel || obj.level),
-            difficultyStars,
-            knowledgePoints,
-            subject: typeof obj.subject === "string" ? obj.subject.trim() : "数学",
-        };
+        return JSON.parse(trimmed);
     } catch {
+        // 尝试去除外围非 JSON 字符
+        const firstArr = trimmed.indexOf("[");
+        const lastArr = trimmed.lastIndexOf("]");
+        const firstObj = trimmed.indexOf("{");
+        const lastObj = trimmed.lastIndexOf("}");
+
+        // 优先尝试数组（如果出现且范围合理）
+        if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr && (firstObj === -1 || firstArr < firstObj)) {
+            try {
+                return JSON.parse(trimmed.slice(firstArr, lastArr + 1));
+            } catch {
+                // ignore
+            }
+        }
+
+        // 尝试对象
+        if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+            try {
+                return JSON.parse(trimmed.slice(firstObj, lastObj + 1));
+            } catch {
+                // ignore
+            }
+        }
         return null;
     }
+}
+
+/**
+ * 尝试将输入文本解析为一个或多个结构化题包。
+ * 完美支持单个对象、JSON 数组、残缺括号容错以及多个连续的 Markdown 代码块。
+ */
+export function tryParseQuestionPackages(rawText: string): ParsedQuestionPackage[] | null {
+    if (!rawText || typeof rawText !== "string") return null;
+
+    const results: ParsedQuestionPackage[] = [];
+
+    // 1. 尝试匹配所有 markdown 代码块 ```(?:json)? ... ```
+    const codeBlockRegex = /```(?:json)?\s*([\s\S]*?)\s*```/gi;
+    let match: RegExpExecArray | null;
+
+    while ((match = codeBlockRegex.exec(rawText)) !== null) {
+        const blockContent = match[1].trim();
+        const parsed = tryParseJson(blockContent);
+        if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+                const pkg = parseSinglePackage(item);
+                if (pkg) results.push(pkg);
+            }
+        } else if (parsed && typeof parsed === "object") {
+            const pkg = parseSinglePackage(parsed);
+            if (pkg) results.push(pkg);
+        } else {
+            // 代码块内如果有残缺或多个对象，通过 balance scanner 容错提取
+            const objs = extractTopLevelJsonObjects(blockContent);
+            for (const item of objs) {
+                const pkg = parseSinglePackage(item);
+                if (pkg) results.push(pkg);
+            }
+        }
+    }
+
+    if (results.length > 0) {
+        return results;
+    }
+
+    // 2. 如果没有代码块匹配成功，尝试解析整个文本或提取最外层
+    const parsed = tryParseJson(rawText);
+    if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+            const pkg = parseSinglePackage(item);
+            if (pkg) results.push(pkg);
+        }
+    } else if (parsed && typeof parsed === "object") {
+        const pkg = parseSinglePackage(parsed);
+        if (pkg) results.push(pkg);
+    }
+
+    if (results.length > 0) {
+        return results;
+    }
+
+    // 3. 终极容错：扫描所有顶层平衡的 JSON 对象（完美解决用户拖选复制漏掉开头的 [ 或结尾多余 ]）
+    const scannedObjs = extractTopLevelJsonObjects(rawText);
+    for (const item of scannedObjs) {
+        const pkg = parseSinglePackage(item);
+        if (pkg) results.push(pkg);
+    }
+
+    return results.length > 0 ? results : null;
+}
+
+/**
+ * 尝试将输入文本解析为单个结构化题包（若输入包含多道题，返回第一道题，以保证兼容性）
+ */
+export function tryParseQuestionPackage(rawText: string): ParsedQuestionPackage | null {
+    const list = tryParseQuestionPackages(rawText);
+    return list && list.length > 0 ? list[0] : null;
 }

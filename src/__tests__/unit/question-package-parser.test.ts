@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     tryParseQuestionPackage,
+    tryParseQuestionPackages,
     normalizeGradeSemester,
     normalizePaperLevel,
 } from '@/lib/question-package-parser';
@@ -55,9 +56,95 @@ describe('question-package-parser', () => {
         expect(result?.knowledgePoints).toEqual(['三角形全等', '勾股定理']);
     });
 
+    it('能够解析多题 JSON 数组（一图多题批量解析）', () => {
+        const multiJson = JSON.stringify([
+            {
+                questionText: '计算 $2x^3 \\cdot x^2$',
+                answerText: '$2x^5$',
+                analysis: '同底数幂相乘...',
+                gradeSemester: '七年级下',
+                paperLevel: 'a',
+                difficultyStars: 1,
+                knowledgePoints: ['同底数幂的乘法'],
+            },
+            {
+                questionText: '计算 $(-a)^6 \\div a^3$',
+                answerText: '$a^3$',
+                analysis: '负数的偶数次方为正...',
+                gradeSemester: '七年级下',
+                paperLevel: 'a',
+                difficultyStars: 2,
+                knowledgePoints: ['同底数幂的除法'],
+            },
+        ]);
+
+        const list = tryParseQuestionPackages(multiJson);
+        expect(list).not.toBeNull();
+        expect(list?.length).toBe(2);
+        expect(list?.[0].questionText).toBe('计算 $2x^3 \\cdot x^2$');
+        expect(list?.[1].questionText).toBe('计算 $(-a)^6 \\div a^3$');
+
+        // 单题解析保持兼容并返回首题
+        const single = tryParseQuestionPackage(multiJson);
+        expect(single?.questionText).toBe('计算 $2x^3 \\cdot x^2$');
+    });
+
+    it('能够从多个连续的 Markdown 代码块中提取多道题目', () => {
+        const multiBlocks = `
+这是第 1 题：
+\`\`\`json
+{
+  "questionText": "第1题内容",
+  "answerText": "A",
+  "analysis": "解析1",
+  "knowledgePoints": ["考点1"]
+}
+\`\`\`
+
+这是第 2 题：
+\`\`\`json
+{
+  "questionText": "第2题内容",
+  "answerText": "B",
+  "analysis": "解析2",
+  "knowledgePoints": ["考点2"]
+}
+\`\`\`
+`;
+
+        const list = tryParseQuestionPackages(multiBlocks);
+        expect(list).not.toBeNull();
+        expect(list?.length).toBe(2);
+        expect(list?.[0].questionText).toBe('第1题内容');
+        expect(list?.[1].questionText).toBe('第2题内容');
+    });
+
+    it('能够容错用户截选复制漏掉开头 [ 的残缺数组格式', () => {
+        const truncatedPasted = `  {
+    "questionText": "第8题题干",
+    "answerText": "D",
+    "analysis": "第8题解析",
+    "knowledgePoints": ["考点8"]
+  },
+  {
+    "questionText": "第9题题干",
+    "answerText": "B",
+    "analysis": "第9题解析",
+    "knowledgePoints": ["考点9"]
+  }
+]`;
+
+        const list = tryParseQuestionPackages(truncatedPasted);
+        expect(list).not.toBeNull();
+        expect(list?.length).toBe(2);
+        expect(list?.[0].questionText).toBe('第8题题干');
+        expect(list?.[1].questionText).toBe('第9题题干');
+    });
+
     it('对普通纯文本题干返回 null', () => {
         const plainText = '已知在三角形ABC中，AB=AC，求证角B=角C。';
         expect(tryParseQuestionPackage(plainText)).toBeNull();
+        expect(tryParseQuestionPackages(plainText)).toBeNull();
     });
 
     it('normalizeGradeSemester 正常标准化各种格式', () => {

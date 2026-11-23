@@ -1,15 +1,18 @@
 /**
  * 通用 Agent 结构化题包出题提示词模板
  * 用户可将此提示词提供给任意外部大模型（ChatGPT / Claude / DeepSeek / Kimi / 豆包 等），
- * 获得能直接粘贴入 Mathlib 的题库数据包。
+ * 获得能直接粘贴入 Mathlib 的题库数据包。支持单题与多题批量识别导入。
  */
 
 export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
 你是一位资深数学教研名师。请根据我提供的数学题目（图片或文字），进行深入解析，并直接输出一段严格合法的 JSON 格式题目包，供数学题库系统一键录入。
 
 【输出规范】
-请直接输出用 \`\`\`json 包裹的标准 JSON，不要添加多余的寒暄问候。JSON 格式如下：
+请直接输出用 \`\`\`json 包裹的标准 JSON，不要添加多余的寒暄问候。
+- 若提供的图片或文本仅为**单道题目**，请直接输出单个 JSON 对象；
+- 若提供的图片或文本中包含**多道题目**，请直接输出包含所有题目对象的 JSON 数组 \`[ { ... }, { ... } ]\`，题库系统将自动批量解析并支持一键全部录入。
 
+单题结构格式如下：
 \`\`\`json
 {
   "questionText": "题目完整题干（支持 Markdown 与 LaTeX 公式，行内公式用 $...$，独立公式用 $$...$$）",
@@ -20,6 +23,30 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
   "difficultyStars": 3,
   "knowledgePoints": ["知识点1", "知识点2"]
 }
+\`\`\`
+
+多题数组格式示例：
+\`\`\`json
+[
+  {
+    "questionText": "第1题题干...",
+    "answerText": "答案1",
+    "analysis": "解析1...",
+    "gradeSemester": "七年级下",
+    "paperLevel": "a",
+    "difficultyStars": 1,
+    "knowledgePoints": ["同底数幂的乘法"]
+  },
+  {
+    "questionText": "第2题题干...",
+    "answerText": "答案2",
+    "analysis": "解析2...",
+    "gradeSemester": "七年级下",
+    "paperLevel": "a",
+    "difficultyStars": 2,
+    "knowledgePoints": ["同底数幂的除法"]
+  }
+]
 \`\`\`
 
 【字段详解与质量要求】

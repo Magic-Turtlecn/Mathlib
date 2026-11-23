@@ -6,8 +6,6 @@
 
 > 专注于初中数学（北师大版七至九年级全套体系），集拍照搜题、智能解析、错题收录、变式训练、SVG 动态讲解与组卷打印于一体的现代化数学学习平台。
 
-**简体中文** | [English](README.en.md)
-
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/Magic-Turtlecn/Mathlib?include_prereleases)](https://github.com/Magic-Turtlecn/Mathlib/releases)
 [![Build Status](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/packages.yml/badge.svg)](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/packages.yml)

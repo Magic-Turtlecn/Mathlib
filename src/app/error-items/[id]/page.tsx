@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, FileQuestion, Trash2 } from "lucide-react";
 import { DifficultyStars } from "@/components/difficulty-stars";
-import { GeogebraSection } from "@/components/error-detail/geogebra-section";
 import { ImageViewer } from "@/components/error-detail/image-viewer";
 import { MarkdownFieldCard } from "@/components/error-detail/markdown-field-card";
 import { NotesCard } from "@/components/error-detail/notes-card";
@@ -14,7 +13,6 @@ import { ToggleImage } from "@/components/error-detail/toggle-image";
 import { FixLatexButton } from "@/components/fix-latex-button";
 import { RegenerateAnswerButton } from "@/components/regenerate-answer-button";
 import { ShortIdBadge } from "@/components/short-id-badge";
-import { SvgAnimationExplainer } from "@/components/svg-animation-explainer";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageLoading } from "@/components/ui/page-loading";
@@ -29,7 +27,7 @@ import type { UserProfile } from "@/types/api";
 export default function ErrorDetailPage() {
     const params = useParams();
     const router = useRouter();
-    const { t, language } = useLanguage();
+    const { t } = useLanguage();
     const [item, setItem] = useState<ErrorItemDetail | null>(null);
     usePageTitle(t.detail.title, item?.subject?.name, item?.shortId);
     const [loading, setLoading] = useState(true);
@@ -37,10 +35,6 @@ export default function ErrorDetailPage() {
     const [viewerImageUrl, setViewerImageUrl] = useState<string | null>(null);
     const [showReferenceImage, setShowReferenceImage] = useState(false);
     const [educationStage, setEducationStage] = useState<string | undefined>(undefined);
-    // GeoGebra 动态演示默认关闭，用户在设置中开启后才显示
-    const [geogebraEnabled, setGeogebraEnabled] = useState(false);
-    // SVG 动画讲解默认开启，用户可在设置中关闭
-    const [svgAnimationEnabled, setSvgAnimationEnabled] = useState(true);
     const [savingDifficulty, setSavingDifficulty] = useState(false);
 
     const fetchItem = useCallback(async (id: string) => {
@@ -62,8 +56,6 @@ export default function ErrorDetailPage() {
                 if (user && user.educationStage) {
                     setEducationStage(user.educationStage);
                 }
-                setGeogebraEnabled(!!user?.enableGeogebra);
-                setSvgAnimationEnabled(user?.enableSvgAnimation !== false);
             })
             .catch(err => frontendLogger.error('[ErrorDetail]', 'Failed to fetch user info', { error: err }));
 
@@ -104,11 +96,6 @@ export default function ErrorDetailPage() {
             setSavingDifficulty(false);
         }
     };
-
-    // 动画按语言分别保存，生成或删除只影响对应语言的版本
-    const handleSvgAnimationChange = useCallback((animationLanguage: 'zh' | 'en', svgAnimation: string | null) => {
-        updateItem({ [animationLanguage === 'en' ? 'svgAnimationEn' : 'svgAnimation']: svgAnimation });
-    }, [updateItem]);
 
     const deleteItem = async () => {
         if (!item) return;
@@ -184,19 +171,6 @@ export default function ErrorDetailPage() {
                 </div>
 
                 <div className="space-y-6">
-                    {svgAnimationEnabled && (
-                        // 切换界面语言时自动显示对应语言的动画；key 让播放器随语言重新加载
-                        <SvgAnimationExplainer
-                            key={language}
-                            errorItemId={item.id}
-                            svgAnimation={language === 'en' ? item.svgAnimationEn : item.svgAnimation}
-                            hasOtherLanguage={!!(language === 'en' ? item.svgAnimation : item.svgAnimationEn)}
-                            onChange={handleSvgAnimationChange}
-                        />
-                    )}
-
-                    {geogebraEnabled && <GeogebraSection errorItemId={item.id} commands={item.geogebraCommands} onUpdate={updateItem} />}
-
                     <NotesCard item={item} onUpdate={updateItem} />
                 </div>
             </div>

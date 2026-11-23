@@ -6,6 +6,7 @@ export interface CorrectionDraft extends ParsedQuestion {
     gradeSemester?: string;
     paperLevel?: string;
     geogebraCommands?: string;
+    svgAnimation?: string;
 }
 
 export type UpdateDraft = (fields: Partial<CorrectionDraft>) => void;

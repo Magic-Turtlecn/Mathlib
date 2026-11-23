@@ -2,14 +2,12 @@
 
 import type { ReactNode } from "react";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { QuestionFigure } from "@/components/question-figure";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
 import type { CorrectionDraft } from "./types";
 
 interface PreviewPanelProps {
     data: CorrectionDraft;
-    /** 显示在题目预览之后（GeoGebra 演示） */
     children?: ReactNode;
 }
 
@@ -32,7 +30,6 @@ export function PreviewPanel({ data, children }: PreviewPanelProps) {
         <div className="space-y-6">
             <PreviewCard title={t.editor.preview?.question || "Question Preview"}>
                 <MarkdownRenderer content={data.questionText} />
-                <QuestionFigure svg={data.figureSvg} />
             </PreviewCard>
 
             {children}

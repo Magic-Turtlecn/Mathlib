@@ -19,7 +19,13 @@ import type { AnalyzeResponse, AppConfig } from "@/types/api";
 /** 未配置时 AI 识别的超时（毫秒） */
 const DEFAULT_AI_TIMEOUT = 180000;
 
-export type ReviewedQuestion = ParsedQuestion & { subjectId?: string; gradeSemester?: string; paperLevel?: string };
+export type ReviewedQuestion = ParsedQuestion & {
+    subjectId?: string;
+    gradeSemester?: string;
+    paperLevel?: string;
+    geogebraCommands?: string;
+    svgAnimation?: string;
+};
 
 interface ReanswerResponse {
     answerText: string;
@@ -221,6 +227,12 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
         }
     };
 
+    const loadParsedData = (data: ReviewedQuestion) => {
+        setParsedData(data);
+        setCurrentImage(null);
+        setStep("review");
+    };
+
     return {
         step, cancelReview: () => setStep("upload"),
         analysisStep, setAnalysisStep, isBusy: analysisStep !== 'idle',
@@ -228,6 +240,6 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
         croppingImage, isCropperOpen, closeCropper: () => setIsCropperOpen(false),
         lastImported, dismissImported: () => setLastImported(null),
         batchBlobs, closeBatch: () => setBatchBlobs(null),
-        selectImage, cropComplete, startBatch, submitText, saveQuestion, saveReviewed,
+        selectImage, cropComplete, startBatch, submitText, saveQuestion, saveReviewed, loadParsedData,
     };
 }

@@ -18,9 +18,9 @@ describe('导入结果提示', () => {
         expect(markup).not.toContain('已导入错题本');
     });
 
-    it('新增题目继续显示所在错题本与短 ID', () => {
+    it('新增题目显示已成功保存到题库与短 ID', () => {
         const markup = render(false);
-        expect(markup).toContain('已导入错题本「数学」，题目 ID：AbC234');
+        expect(markup).toContain('已成功保存到题库，题目 ID：AbC234');
         expect(markup).not.toContain(translations.zh.importFlow.duplicate);
     });
 });

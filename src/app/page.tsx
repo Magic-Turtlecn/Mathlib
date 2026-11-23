@@ -19,6 +19,7 @@ import { apiClient } from "@/lib/api-client";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { usePageTitle } from "@/lib/page-title";
 import { useQuestionImport } from "@/lib/use-question-import";
+import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 import type { Notebook } from "@/types/api";
 
 /** 直接录入（不经 AI）提交的内容 */
@@ -78,6 +79,44 @@ function HomeContent() {
         flow.setAnalysisStep('idle');
     };
 
+    const handleDirectImportPackage = async (pkg: ParsedQuestionPackage): Promise<void> => {
+        flow.setAnalysisStep('saving');
+        await flow.saveQuestion({
+            questionText: pkg.questionText,
+            answerText: pkg.answerText,
+            analysis: pkg.analysis,
+            wrongAnswerText: null,
+            mistakeAnalysis: null,
+            mistakeStatus: "unknown",
+            knowledgePoints: pkg.knowledgePoints,
+            gradeSemester: pkg.gradeSemester,
+            paperLevel: pkg.paperLevel,
+            difficultyStars: pkg.difficultyStars,
+            subjectId: targetNotebookId || undefined,
+            subjectName: pkg.subject || targetNotebook?.name,
+            originalImageUrl: "",
+        });
+        flow.setAnalysisStep('idle');
+    };
+
+    const handleReviewPackage = (pkg: ParsedQuestionPackage): void => {
+        flow.loadParsedData({
+            questionText: pkg.questionText,
+            answerText: pkg.answerText,
+            analysis: pkg.analysis,
+            wrongAnswerText: "",
+            mistakeAnalysis: "",
+            mistakeStatus: "unknown",
+            knowledgePoints: pkg.knowledgePoints,
+            gradeSemester: pkg.gradeSemester,
+            paperLevel: pkg.paperLevel,
+            difficultyStars: pkg.difficultyStars ?? null,
+            subject: (pkg.subject || "数学") as "数学",
+            requiresImage: false,
+            subjectId: targetNotebookId || undefined,
+        });
+    };
+
     const totalItems = notebooks.reduce((sum, n) => sum + (n._count?.errorItems || 0), 0);
     const inputModes = [
         { value: "image" as const, icon: Camera, label: t.app?.uploadImage || "Take Photo" },
@@ -116,6 +155,8 @@ function HomeContent() {
                             ) : inputMode === "text" ? (
                                 <TextInputZone
                                     onSubmit={flow.submitText}
+                                    onDirectImportPackage={handleDirectImportPackage}
+                                    onReviewPackage={handleReviewPackage}
                                     isAnalyzing={flow.isBusy}
                                     defaultNotebookName={targetNotebook?.name}
                                 />

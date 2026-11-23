@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
 import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 
-type DangerAction = 'migrateTags' | 'clearErrors' | 'systemReset';
+type DangerAction = 'migrateTags';
 
 interface DangerZoneSettingsProps {
     isAdmin: boolean;
@@ -18,7 +18,7 @@ interface DangerZoneSettingsProps {
 interface ActionCardProps {
     title: ReactNode;
     description: string;
-    tone: 'info' | 'danger' | 'critical';
+    tone: 'info';
     busy: boolean;
     icon: ReactNode;
     onClick: () => void;
@@ -26,8 +26,6 @@ interface ActionCardProps {
 
 const TONES = {
     info: { card: "border-blue-200 bg-blue-50", title: "text-blue-900 font-bold", desc: "text-blue-800 font-medium", button: "bg-blue-100 hover:bg-blue-200 text-blue-900 border-blue-300" },
-    danger: { card: "border-red-200 bg-red-50", title: "text-red-700 font-medium", desc: "text-red-600", button: "" },
-    critical: { card: "border-red-600/50 bg-red-100/50", title: "text-red-900 font-bold", desc: "text-red-800 font-medium", button: "bg-red-700 hover:bg-red-800" },
 };
 
 function ActionCard({ title, description, tone, busy, icon, onClick }: ActionCardProps) {
@@ -37,7 +35,7 @@ function ActionCard({ title, description, tone, busy, icon, onClick }: ActionCar
             <div className="flex items-center justify-between">
                 <span className={`text-sm flex items-center gap-2 ${style.title}`}>{title}</span>
                 <Button
-                    variant={tone === 'info' ? "outline" : "destructive"}
+                    variant="outline"
                     size="sm"
                     onClick={onClick}
                     disabled={busy}
@@ -51,10 +49,12 @@ function ActionCard({ title, description, tone, busy, icon, onClick }: ActionCar
     );
 }
 
-/** 危险操作：清空练习记录与错题；管理员可重置系统标签和初始化系统 */
+/** 维护操作：管理员重置标准知识点标签库 */
 export function DangerZoneSettings({ isAdmin }: DangerZoneSettingsProps) {
     const { t } = useLanguage();
     const [running, setRunning] = useState<DangerAction | null>(null);
+
+    if (!isAdmin) return null;
 
     /** 执行操作，成功后提示；reload 为 true 时刷新页面 */
     const run = async (action: DangerAction, request: () => Promise<string>, failedText: string, reload: boolean) => {
@@ -70,69 +70,24 @@ export function DangerZoneSettings({ isAdmin }: DangerZoneSettingsProps) {
         }
     };
 
-    const success = t.settings?.clearSuccess || "Success";
-    const failed = t.settings?.clearError || "Failed";
+    const success = t.settings?.clearSuccess || "操作成功";
 
     const handleMigrateTags = async () => {
-        if (!(await confirmDialog(t.settings?.migrateTagsConfirm || "This will reset system tags. Confirm?", { destructive: true }))) return;
+        if (!(await confirmDialog(t.settings?.migrateTagsConfirm || "此操作将重新同步系统标准知识点标签库，是否继续？", { destructive: true }))) return;
         await run('migrateTags', async () => {
             const res = await apiClient.post<{ count?: number }>("/api/admin/migrate-tags", {});
-            return `${success}: ${res.count || 0} tags migrated.`;
-        }, t.settings?.clearError || "Failed to migrate tags", false);
-    };
-
-    const handleClearErrors = async () => {
-        if (!(await confirmDialog(t.settings?.clearErrorDataConfirm || "Are you sure?", { destructive: true }))) return;
-        await run('clearErrors', async () => {
-            await apiClient.delete("/api/error-items/clear");
-            return success;
-        }, failed, true);
-    };
-
-    const handleSystemReset = async () => {
-        if (!(await confirmDialog(t.settings?.systemResetConfirm || "WARNING: Deleting ALL data. Undoing is impossible. Are you sure?", { destructive: true }))) return;
-        // 再次确认：需要输入 RESET
-        const userInput = prompt(t.settings?.systemResetPrompt || "Type 'RESET' to confirm system initialization:", "");
-        if (userInput !== 'RESET') {
-            if (userInput !== null) toast.error(t.common?.error || "Confirmation failed");
-            return;
-        }
-        await run('systemReset', async () => {
-            await apiClient.post("/api/admin/system-reset", {});
-            return t.settings?.clearSuccess || "Success - System Reset Complete";
-        }, t.settings?.clearError || "Failed to reset system", true);
+            return `${success}: ${res.count || 0} 个知识点标签已同步。`;
+        }, t.settings?.clearError || "同步知识点标签失败", false);
     };
 
     return (
-        <>
-            {isAdmin && (
-                <ActionCard
-                    tone="info"
-                    title={<><RefreshCw className="h-4 w-4" />{t.settings?.migrateTags || "Migrate Tags"}</>}
-                    description={t.settings?.migrateTagsDesc || 'Re-populates standard tags from file'}
-                    busy={running === 'migrateTags'}
-                    icon={<RefreshCw className="h-4 w-4" />}
-                    onClick={handleMigrateTags}
-                />
-            )}
-            <ActionCard
-                tone="danger"
-                title={t.settings?.clearErrorData || "Clear Error Data"}
-                description={t.settings?.clearErrorDataDesc || 'This will permanently delete all error items. Irreversible.'}
-                busy={running === 'clearErrors'}
-                icon={<Trash2 className="h-4 w-4" />}
-                onClick={handleClearErrors}
-            />
-            {isAdmin && (
-                <ActionCard
-                    tone="critical"
-                    title={<><AlertTriangle className="h-4 w-4" />{t.settings?.systemReset || "System Initialization"}</>}
-                    description={t.settings?.systemResetDesc || 'Resets the system to factory state. Deletes ALL data.'}
-                    busy={running === 'systemReset'}
-                    icon={<Trash2 className="h-4 w-4" />}
-                    onClick={handleSystemReset}
-                />
-            )}
-        </>
+        <ActionCard
+            tone="info"
+            title={<><RefreshCw className="h-4 w-4" />{t.settings?.migrateTags || "标签系统迁移 (重置标准库)"}</>}
+            description={t.settings?.migrateTagsDesc || '从系统配置文件重新导入初中数学标准知识树大纲。'}
+            busy={running === 'migrateTags'}
+            icon={<RefreshCw className="h-4 w-4" />}
+            onClick={handleMigrateTags}
+        />
     );
 }

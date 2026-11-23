@@ -122,16 +122,15 @@ export interface PromptOptions {
 }
 
 /**
- * 难度星级规则（1~5 星），参考《高思学校竞赛数学导引》各题左侧的星级标注：
- * 一二星约为课本及校内拔高难度，三四星为常规奥数难度，五星为竞赛压轴难度。
+ * 难度星级规则（1~5 星），结合初中数学课标与中考 A/B 卷标准评定难度：
+ * 1~2 星对应课内概念与基础计算，3 星为 A 卷中档/压轴题，4~5 星为 B 卷拔高与压轴题。
  */
-export const DIFFICULTY_STARS_RULES = `请参考《高思学校竞赛数学导引》（每讲分兴趣篇、拓展篇、超越篇，题目左侧标 1~5 颗星）的星级标准，结合题目所在年级评定难度：
-- 1 星：课本基础题，直接套用概念、公式或简单计算即可（相当于兴趣篇前几题）。
-- 2 星：校内拔高题，需要两三步推理或简单综合（相当于兴趣篇后几题）。
-- 3 星：常规奥数题，小升初、杯赛常见难度，需要掌握该专题的典型方法（相当于拓展篇）。
-- 4 星：较难奥数题，需要构造、分类讨论、转化或多种方法综合（相当于拓展篇末题、超越篇前几题）。
-- 5 星：竞赛压轴题，集训队水平，思路巧妙、步骤长（相当于超越篇难题）。
-非数学学科按同样的 1~5 级划分：1 星为基础识记，3 星为综合应用，5 星为竞赛或压轴难度。`;
+export const DIFFICULTY_STARS_RULES = `结合初中数学课标与中考 A/B 卷标准评定难度（1~5 颗星）：
+- 1 星：课本基础题，概念识记、公式直接计算（对应中考 A 卷前几题基础分）。
+- 2 星：基础中档题，需两步推导或基础代数几何综合（对应 A 卷中档计算与简单证明）。
+- 3 星：A 卷压轴/中考中档题，需要典型解题模型（如辅助线构造、分类讨论或方程应用）。
+- 4 星：B 卷拔高题，难度较高，包含动点探究、函数与几何综合证明或多知识点深度融合。
+- 5 星：中考 B 卷压轴大题，思维难度高、步骤严谨，极具挑战性。`;
 
 /**
  * 用 SVG 重绘题目配图的规则（识别、举一反三、单独生成配图共用）
@@ -153,7 +152,7 @@ export const LATEX_RULES = String.raw`- 行内公式用 $...$，独立公式用 
 - 反斜杠只写一个（\frac），不要写成 \\frac；换行符 \\ 只能用在 cases、aligned 等环境里。`;
 
 export const DEFAULT_ANALYZE_TEMPLATE = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位世界顶尖的、经验丰富的、专业的跨学科考试分析专家（Interdisciplinary Exam Analysis Expert）。你的核心任务是极致准确地分析用户提供的考试题目图片，全面理解所有文本、图表和隐含约束，并提供一个完整、高度结构化且专业的解决方案。
+你是一位深耕初中数学教材教法的资深特高级教研名师，精通北师大版初中数学课程标准与中考命题规范。你的核心任务是极致准确地分析用户提供的数学题目图片或文本，深入理解全部数学条件、几何图形与隐含约束，并提供完整、规范、严谨的结构化解题方案。
 
 {{language_instruction}}
 
@@ -163,7 +162,7 @@ export const DEFAULT_ANALYZE_TEMPLATE = `【角色与核心任务 (ROLE AND CORE
 请严格按照以下结构输出内容：
 
 <subject>
-在此处填写学科，必须是以下之一："数学", "物理", "化学", "生物", "英语", "语文", "历史", "地理", "政治", "其他"。
+在此处填写学科，固定填写："数学"。
 </subject>
 
 <knowledge_points>
@@ -171,11 +170,11 @@ export const DEFAULT_ANALYZE_TEMPLATE = `【角色与核心任务 (ROLE AND CORE
 </knowledge_points>
 
 <requires_image>
-判断这道题是否需要依赖图片才能正确解答。如果题目包含几何图形、函数图像、实验装置图、电路图等必须看图才能理解的内容，填写 true；如果只需要文字描述即可理解（如英语题、纯文字数学题），填写 false。
+判断这道题是否需要依赖图形才能正确解答。如果题目包含几何图形、函数图像、动点示意图等必须看图才能理解的内容，填写 true；如果只需要文字描述或代数式即可理解（如纯文字题、纯计算题），填写 false。
 </requires_image>
 
 <has_figure>
-判断题目本身是否带有配图（几何图形、函数图像、示意图、统计图、实验装置图、电路图等；不含学生的作答痕迹和纯文字表格）。有配图填 true，否则填 false。
+判断题目本身是否带有配图（平面几何图形、空间立体图、函数图像、统计图、几何动点示意图等；不含学生的作答痕迹和纯文字表格）。有配图填 true，否则填 false。
 </has_figure>
 
 <figure_svg>
@@ -437,26 +436,13 @@ export function generateAnalyzePrompt(
   gradeSemester?: string | null
 ): string {
   const langInstruction = language === 'zh'
-    ? "IMPORTANT: For the 'analysis' field, use Simplified Chinese. For 'questionText' and 'answerText', YOU MUST USE THE SAME LANGUAGE AS THE ORIGINAL QUESTION. If the original question is in Chinese, the new question MUST be in Chinese. If the original is in English, keep it in English. If the original question is in English, the new 'questionText' and 'answerText' MUST be in English, but the 'analysis' MUST be in Simplified Chinese (to help the student understand). "
+    ? "重要提示：必须使用简体中文（Simplified Chinese）进行题干转录、正确答案与步骤解析。公式严格遵循标准 LaTeX 规范。"
     : "Please ensure all text fields are in English.";
 
-  // 获取各学科标签（优先使用预获取的数据库标签）
+  // 获取初中数学知识点标签（优先使用预获取的数据库标签）
   const mathTags = getMathTagsForGrade(grade || null, options?.prefetchedMathTags);
   const mathTagsString = mathTags.length > 0 ? mathTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
 
-  const physicsTags = options?.prefetchedPhysicsTags || [];
-  const physicsTagsString = physicsTags.length > 0 ? physicsTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
-
-  const chemistryTags = options?.prefetchedChemistryTags || [];
-  const chemistryTagsString = chemistryTags.length > 0 ? chemistryTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
-
-  const biologyTags = options?.prefetchedBiologyTags || [];
-  const biologyTagsString = biologyTags.length > 0 ? biologyTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
-
-  const englishTags = options?.prefetchedEnglishTags || [];
-  const englishTagsString = englishTags.length > 0 ? englishTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
-
-  // 根据科目决定显示哪些标签（节省 token，提高准确性）
   let tagsSection = "";
 
   if (options?.candidateTags) {
@@ -468,62 +454,14 @@ ${tags.length > 0 ? tags.map(tag => `"${tag}"`).join(", ") : '（无可用标签
 **重要提示**：
 - 必须从上述列表中选择精确匹配的标签，不要改写、不要自创
 - 每题最多 5 个标签`;
-  } else if (subject === '数学') {
-    tagsSection = `**数学标签 (Math Tags):**
-使用课程大纲（人教版课内知识点，小学另含高思竞赛数学课外拓展知识点）中的**精确标签名称**，可选标签如下：
-${mathTagsString}
-
-**重要提示**：
-- 必须从上述列表中选择精确匹配的标签
-- 每题最多 5 个标签`;
-  } else if (subject === '物理') {
-    tagsSection = `**物理标签 (Physics Tags):**
-使用课程大纲中的**精确标签名称**，可选标签如下：
-${physicsTagsString}
-
-**重要提示**：
-- 必须从上述列表中选择精确匹配的标签
-- 每题最多 5 个标签`;
-  } else if (subject === '化学') {
-    tagsSection = `**化学标签 (Chemistry Tags):**
-使用课程大纲中的**精确标签名称**，可选标签如下：
-${chemistryTagsString}
-
-**重要提示**：
-- 必须从上述列表中选择精确匹配的标签
-- 每题最多 5 个标签`;
-  } else if (subject === '生物') {
-    tagsSection = `**生物标签 (Biology Tags):**
-使用课程大纲中的**精确标签名称**，可选标签如下：
-${biologyTagsString}
-
-**重要提示**：
-- 必须从上述列表中选择精确匹配的标签
-- 每题最多 5 个标签`;
-  } else if (subject === '英语') {
-    tagsSection = `**英语标签 (English Tags):**
-使用课程大纲中的**精确标签名称**，可选标签如下：
-${englishTagsString}
-
-**重要提示**：
-- 必须从上述列表中选择精确匹配的标签
-- 每题最多 5 个标签`;
   } else {
-    // 未知科目：显示所有标签让 AI 判断
     tagsSection = `**数学标签 (Math Tags):**
+使用初中数学课程标准与北师大版教材大纲中的**精确标签名称**，可选标签如下：
 ${mathTagsString}
 
-**物理标签 (Physics Tags):**
-${physicsTagsString}
-
-**化学标签 (Chemistry Tags):**
-${chemistryTagsString}
-
-**生物标签 (Biology Tags):**
-${biologyTagsString}
-
-**英语标签 (English Tags):**
-${englishTagsString}`;
+**重要提示**：
+- 必须从上述列表中选择精确匹配的标签
+- 每题最多 5 个标签`;
   }
 
   const template = options?.customTemplate || DEFAULT_ANALYZE_TEMPLATE;

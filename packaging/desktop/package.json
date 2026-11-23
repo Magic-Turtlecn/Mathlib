@@ -1,0 +1,94 @@
+{
+  "name": "mathlib-desktop",
+  "productName": "Mathlib",
+  "version": "0.0.0",
+  "description": "Mathlib 桌面版：AI 数学知识库与搜题系统，内置服务端，开箱即用",
+  "main": "main.js",
+  "author": {
+    "name": "margrop",
+    "email": "margrop@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/margrop/wrong-notebook",
+  "private": true,
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "42.11.3",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "io.github.mathlib",
+    "productName": "Mathlib",
+    "directories": {
+      "output": "release",
+      "buildResources": "."
+    },
+    "asar": false,
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "icon": "icon.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Mathlib",
+      "artifactName": "Mathlib-Win-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Mathlib-Win-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "Mathlib-Mac-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "category": "Education",
+      "executableName": "mathlib",
+      "synopsis": "Mathlib",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "artifactName": "Mathlib-Linux-${version}-${arch}.${ext}",
+      "maintainer": "margrop <margrop@users.noreply.github.com>"
+    },
+    "deb": {
+      "depends": [
+        "libnss3",
+        "libgtk-3-0",
+        "libxss1",
+        "libasound2 | libasound2t64"
+      ]
+    }
+  }
+}

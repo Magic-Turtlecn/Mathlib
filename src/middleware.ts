@@ -6,6 +6,7 @@ import { createLogger } from "@/lib/logger";
 const logger = createLogger('middleware');
 
 export const DEFAULT_ADMIN_TOKEN = {
+    id: "admin",
     email: "admin@localhost",
     name: "Admin",
     role: "admin",

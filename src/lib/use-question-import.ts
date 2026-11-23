@@ -176,6 +176,7 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
             setAnalysisStep('processing');
             await handleParsed({
                 questionText,
+                questionType: (result as { questionType?: "choice" | "fill_in" | "solution" }).questionType || "solution",
                 answerText: result.answerText,
                 analysis: result.analysis,
                 knowledgePoints: result.knowledgePoints || [],

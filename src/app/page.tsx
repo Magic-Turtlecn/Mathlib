@@ -141,6 +141,7 @@ function HomeContent() {
     const handleReviewPackage = (pkg: ParsedQuestionPackage): void => {
         flow.loadParsedData({
             questionText: pkg.questionText,
+            questionType: "solution",
             answerText: pkg.answerText,
             analysis: pkg.analysis,
             wrongAnswerText: "",

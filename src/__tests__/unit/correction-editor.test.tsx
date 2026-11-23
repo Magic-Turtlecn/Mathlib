@@ -42,7 +42,7 @@ afterEach(async () => {
 async function renderEditor(extra: Partial<ComponentProps<typeof CorrectionEditor>['initialData']> = {}) {
     await act(async () => root.render(
         <LanguageProvider><CorrectionEditor initialData={{
-            questionText: '求和', answerText: '4', analysis: '解析', subject: '数学', knowledgePoints: [], requiresImage: false,
+            questionText: '求和', questionType: 'solution', answerText: '4', analysis: '解析', subject: '数学', knowledgePoints: [], requiresImage: false,
             wrongAnswerText: '', mistakeAnalysis: '', mistakeStatus: 'unknown', ...extra,
         }} initialSubjectId="math" onSave={onSave} onCancel={() => undefined} /></LanguageProvider>,
     ));

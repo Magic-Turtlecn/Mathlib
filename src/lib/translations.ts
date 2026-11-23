@@ -65,6 +65,7 @@ export const translations = {
             greetingAfternoon: "Good afternoon",
             greetingEvening: "Good evening",
             heroSubtitle: "Snap or type a question — AI will analyze, tag and add it to your library.",
+            uploadTitle: "Add Question",
             notebookCount: "Library",
             itemCount: "Questions",
             dueCount: "Due today",
@@ -172,6 +173,9 @@ export const translations = {
             selectNotebook: "Select Category",
             gradeSemester: "Grade/Semester",
             questionType: "Question Type",
+            questionTypeChoice: "Multiple Choice",
+            questionTypeFillIn: "Fill in the blank",
+            questionTypeSolution: "Problem Solving",
             questionTypes: {
                 choice: "Multiple Choice",
                 fill_in: "Fill in the blank",
@@ -1060,6 +1064,7 @@ export const translations = {
         },
         directEntry: {
             title: "Enter the question directly (Markdown + LaTeX supported)",
+            noContent: "No content",
             reset: "Reset",
             edit: "Edit",
             preview: "Preview",
@@ -1181,6 +1186,7 @@ export const translations = {
             greetingAfternoon: "下午好",
             greetingEvening: "晚上好",
             heroSubtitle: "拍照或输入题目，AI 自动解析、打标签并归入题库。",
+            uploadTitle: "录入题目",
             notebookCount: "题库",
             itemCount: "道题目",
             dueCount: "今日待复习",
@@ -1288,6 +1294,9 @@ export const translations = {
             selectNotebook: "题目分类",
             gradeSemester: "年级/学期",
             questionType: "题型",
+            questionTypeChoice: "选择题",
+            questionTypeFillIn: "填空题",
+            questionTypeSolution: "解答题",
             questionTypes: {
                 choice: "选择题",
                 fill_in: "填空题",
@@ -2175,6 +2184,7 @@ export const translations = {
         },
         directEntry: {
             title: "直接录入题目内容（支持 Markdown + LaTeX）",
+            noContent: "暂无内容",
             reset: "重置",
             edit: "编辑",
             preview: "预览",

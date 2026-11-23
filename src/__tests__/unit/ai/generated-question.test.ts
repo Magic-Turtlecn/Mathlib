@@ -4,7 +4,7 @@ import { GENERATED_QUESTION_RULES, generateSimilarQuestionPrompt } from '@/lib/a
 import type { ParsedQuestion } from '@/lib/ai/types';
 
 const question = (questionText: string): ParsedQuestion => ({
-    questionText, answerText: '4', analysis: '计算得到 4', subject: '数学', knowledgePoints: [],
+    questionText, questionType: 'solution', answerText: '4', analysis: '计算得到 4', subject: '数学', knowledgePoints: [],
     wrongAnswerText: '', mistakeAnalysis: '', mistakeStatus: 'unknown', requiresImage: false,
 });
 

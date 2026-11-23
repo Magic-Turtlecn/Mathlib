@@ -28,6 +28,7 @@ export interface ErrorItemDetail {
         name: string;
     } | null;
     gradeSemester?: string | null;
+    questionType?: string | null;
     paperLevel?: string | null;
     difficultyStars?: number | null;
     hasFigure?: boolean;

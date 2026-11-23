@@ -74,6 +74,7 @@ function PracticeContent() {
                 if (cancelled || !practice) return;
                 setQuestion(prev => prev ?? {
                     questionText: practice.questionText,
+                    questionType: "solution",
                     answerText: practice.answerText,
                     analysis: practice.analysis,
                     subject: (practice.subject || "其他") as ParsedQuestion["subject"],

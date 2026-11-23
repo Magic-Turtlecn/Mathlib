@@ -189,7 +189,7 @@ function buildBundle() {
 
     if (!flags.skipBuild) {
         log('构建 Next.js 应用');
-        runNodeBin('next/dist/bin/next', ['build']);
+        runNodeBin('next/dist/bin/next', ['build'], { env: { SINGLE_USER_MODE: 'true', NEXT_PUBLIC_SINGLE_USER: 'true' } });
     }
     const standalone = path.join(ROOT, '.next', 'standalone');
     if (!fs.existsSync(path.join(standalone, 'server.js'))) {

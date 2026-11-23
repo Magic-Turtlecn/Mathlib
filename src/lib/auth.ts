@@ -123,10 +123,13 @@ export const authOptions: NextAuthOptions = {
             let userId = token.id as string | undefined;
             let role = token.role as string | undefined;
 
-            if (!userId && token.email) {
+            if ((!userId || userId === 'admin') && token.email) {
                 try {
                     const dbUser = await prisma.user.findUnique({
                         where: { email: token.email as string },
+                    }) || await prisma.user.findFirst({
+                        where: { role: 'admin', isActive: true },
+                        orderBy: { createdAt: 'asc' },
                     });
                     if (dbUser) {
                         userId = dbUser.id;
@@ -155,10 +158,13 @@ export const authOptions: NextAuthOptions = {
                     role: user.role,
                 }
             }
-            if (!token.id && token.email) {
+            if ((!token.id || token.id === 'admin') && token.email) {
                 try {
                     const dbUser = await prisma.user.findUnique({
                         where: { email: token.email as string },
+                    }) || await prisma.user.findFirst({
+                        where: { role: 'admin', isActive: true },
+                        orderBy: { createdAt: 'asc' },
                     });
                     if (dbUser) {
                         token.id = dbUser.id;

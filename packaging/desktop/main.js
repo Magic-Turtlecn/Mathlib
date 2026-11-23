@@ -77,7 +77,13 @@ async function startServer() {
         '--data-dir', dataDir,
     ], {
         cwd: serverRoot,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NEXTAUTH_URL: baseUrl },
+        env: {
+            ...process.env,
+            ELECTRON_RUN_AS_NODE: '1',
+            NEXTAUTH_URL: baseUrl,
+            SINGLE_USER_MODE: 'true',
+            NEXT_PUBLIC_SINGLE_USER: 'true',
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
     });

@@ -164,6 +164,8 @@ function prepare(options = {}) {
         PRISMA_HIDE_UPDATE_MESSAGE: 'true',
         APP_VERSION: process.env.APP_VERSION || version,
         WRONG_NOTEBOOK_HOME: dataDir,
+        SINGLE_USER_MODE: process.env.SINGLE_USER_MODE || 'true',
+        NEXT_PUBLIC_SINGLE_USER: process.env.NEXT_PUBLIC_SINGLE_USER || 'true',
     };
 
     ensurePrismaClient(env);

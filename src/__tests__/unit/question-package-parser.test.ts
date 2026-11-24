@@ -147,6 +147,35 @@ describe('question-package-parser', () => {
         expect(tryParseQuestionPackages(plainText)).toBeNull();
     });
 
+    it('能够解析包含几何配图与图形选项的题包', () => {
+        const svgFigure = '<svg viewBox="0 0 100 100"><rect width="10" height="10"/></svg>';
+        const svgOptionA = '<svg viewBox="0 0 50 50"><circle r="5"/></svg>';
+        const json = JSON.stringify({
+            questionText: '如图所示的几何体从上面看到的形状图是 ( )',
+            questionType: 'choice',
+            answerText: 'A',
+            analysis: '根据俯视图规则分析...',
+            hasFigure: true,
+            figureSvg: svgFigure,
+            options: [
+                { label: 'A', text: null, figureSvg: svgOptionA },
+                { label: 'B', text: '纯文字', figureSvg: null },
+            ],
+            knowledgePoints: ['三视图'],
+        });
+
+        const result = tryParseQuestionPackage(json);
+        expect(result).not.toBeNull();
+        expect(result?.questionType).toBe('choice');
+        expect(result?.hasFigure).toBe(true);
+        expect(result?.figureSvg).toContain('<rect');
+        expect(result?.options).toHaveLength(2);
+        expect(result?.options?.[0].label).toBe('A');
+        expect(result?.options?.[0].text).toBeNull();
+        expect(result?.options?.[0].figureSvg).toContain('<circle');
+        expect(result?.options?.[1]).toEqual({ label: 'B', text: '纯文字', figureSvg: null });
+    });
+
     it('normalizeGradeSemester 正常标准化各种格式', () => {
         expect(normalizeGradeSemester('初一上')).toBe('七年级上');
         expect(normalizeGradeSemester('初二下')).toBe('八年级下');

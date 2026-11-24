@@ -4,15 +4,23 @@
  * 支持单道题对象以及多道题数组（批量识别与一键录入）。
  */
 
+import { sanitizeFigureSvg } from './figure-svg';
+import { sanitizeOptions, parseQuestionType } from './ai/schema';
+import type { QuestionOption } from './ai/schema';
+
 export interface ParsedQuestionPackage {
     questionText: string;
     answerText: string;
     analysis: string;
+    questionType?: "choice" | "fill_in" | "solution";
     gradeSemester?: string;
     paperLevel?: "a" | "b" | "other";
     difficultyStars?: number;
     knowledgePoints: string[];
     subject?: string;
+    hasFigure?: boolean;
+    figureSvg?: string | null;
+    options?: QuestionOption[] | null;
 }
 
 /**
@@ -94,12 +102,30 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         raw.stars ||
         raw.difficulty ||
         raw.paperLevel ||
-        raw.level
+        raw.level ||
+        raw.figureSvg ||
+        raw.options
     );
 
     if (!answerText && !analysis && !hasExtraFields) {
         return null;
     }
+
+    // 题目配图 SVG
+    const rawFigureSvg = raw.figureSvg ?? raw.svg ?? raw.figure;
+    const figureSvg = typeof rawFigureSvg === "string" ? sanitizeFigureSvg(rawFigureSvg) : null;
+    const hasFigure = raw.hasFigure === true || Boolean(figureSvg);
+
+    // 选项结构
+    const options = sanitizeOptions(raw.options);
+
+    // 题型
+    const questionType = parseQuestionType(
+        raw.questionType ?? raw.type,
+        questionText,
+        answerText,
+        analysis
+    );
 
     // 知识点标签提取
     let knowledgePoints: string[] = [];
@@ -124,11 +150,15 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         questionText,
         answerText,
         analysis,
+        questionType,
         gradeSemester: normalizeGradeSemester(raw.gradeSemester || raw.grade),
         paperLevel: normalizePaperLevel(raw.paperLevel || raw.level),
         difficultyStars,
         knowledgePoints,
         subject: typeof raw.subject === "string" ? raw.subject.trim() : "数学",
+        hasFigure,
+        figureSvg,
+        options,
     };
 }
 

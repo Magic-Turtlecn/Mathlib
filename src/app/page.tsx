@@ -84,6 +84,7 @@ function HomeContent() {
         flow.setAnalysisStep('saving');
         await flow.saveQuestion({
             questionText: pkg.questionText,
+            questionType: pkg.questionType || "solution",
             answerText: pkg.answerText,
             analysis: pkg.analysis,
             wrongAnswerText: null,
@@ -96,6 +97,9 @@ function HomeContent() {
             subjectId: targetNotebookId || undefined,
             subjectName: pkg.subject || targetNotebook?.name,
             originalImageUrl: "",
+            hasFigure: pkg.hasFigure,
+            figureSvg: pkg.figureSvg,
+            options: pkg.options,
         });
         flow.setAnalysisStep('idle');
     };
@@ -107,6 +111,7 @@ function HomeContent() {
             try {
                 const res = await apiClient.post<{ id: string }>("/api/error-items", {
                     questionText: pkg.questionText,
+                    questionType: pkg.questionType || "solution",
                     answerText: pkg.answerText,
                     analysis: pkg.analysis,
                     wrongAnswerText: null,
@@ -119,6 +124,9 @@ function HomeContent() {
                     subjectId: targetNotebookId || undefined,
                     subjectName: pkg.subject || targetNotebook?.name,
                     originalImageUrl: "",
+                    hasFigure: pkg.hasFigure,
+                    figureSvg: pkg.figureSvg,
+                    options: pkg.options,
                 });
                 if (res?.id) {
                     successCount++;
@@ -141,7 +149,7 @@ function HomeContent() {
     const handleReviewPackage = (pkg: ParsedQuestionPackage): void => {
         flow.loadParsedData({
             questionText: pkg.questionText,
-            questionType: "solution",
+            questionType: pkg.questionType || "solution",
             answerText: pkg.answerText,
             analysis: pkg.analysis,
             wrongAnswerText: "",
@@ -154,6 +162,9 @@ function HomeContent() {
             subject: (pkg.subject || "数学") as "数学",
             requiresImage: false,
             subjectId: targetNotebookId || undefined,
+            hasFigure: pkg.hasFigure,
+            figureSvg: pkg.figureSvg,
+            options: pkg.options ?? undefined,
         });
     };
 

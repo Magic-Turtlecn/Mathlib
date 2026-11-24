@@ -1,55 +1,32 @@
 # 更新日志
 
 本文件记录各正式版的改动，由 `scripts/changelog.sh` 根据提交信息生成，请勿手动编辑。
-预览版（`v年.月.日-n`）的改动见 [GitHub Releases](https://github.com/margrop/wrong-notebook/releases)，并归入其后的正式版。
+预览版的改动见 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases)，并归入其后的正式版。
 
-## [2026.10.23](https://github.com/margrop/wrong-notebook/releases/tag/v2026.10.23) - 2026-10-23
+## [1.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.0) - 2026-11-24
 
 ### ✨ 新功能
-- 错题复习状态改为待复习、复习中、已掌握三类
-- 新增安卓单机版，APK 内置 Node.js 与服务端，无需部署服务器
-- 新增安卓手机版、平板版客户端，发布时随 Release 提供 APK
-- 完善 PWA，补齐多尺寸图标并加入 Service Worker 与离线页
-- SVG 动画讲解绑定界面语言，中英文版本分别生成并随语言自动切换
+- 支持外部 Agent 题包预览题库效果、编辑题目内容及反选录入
+- 题库列表支持在退出详情后记忆并恢复浏览位置与筛选状态
+- 升级通用 Agent 提示词与题包解析器，支持几何图形与选项图录入
+- 支持题目结构化选项与几何图形选项录入及展示
+- 支持桌面版Windows安装包构建与自动更新
+- 题目分析提示词全面剥离跨学科内容并对齐初中数学
+- 移除清理题目数据与系统初始化危险操作卡片
+- 精简系统设置弹窗与模块，优化初中数学提示词体系
+- 录入界面默认方式调整为手动输入
+- 试卷生成支持按题型与知识点配额组卷及题型启发式智能推断与纠偏
+- 支持多题数组题目包解析识别与一键批量录入
+- 知识点标签管理支持模糊搜索与点击查看相关题目
+- 支持题目数据包快速解析录入与题解动画入库
+- 转型为题库模式，移除错题本与错题属性，知识点平铺展示
+- 支持单用户免登录模式，直接进入系统并移除认证拦截
 
 ### 🛠 修复
-- SVG 净化循环内联到替换处，日志去换行改用标准写法，便于代码扫描识别
-- 桌面版 Electron 升级到 42.11.3，修复多项已公开的安全漏洞
-- 安卓 App 关闭系统备份，Bridge 只为本服务器页面执行操作
-- HTTPS 代理与测试脚本日志去掉换行，防止伪造日志行
-- 配置文件和会话密钥读写消除先判断后操作的竞态
-- 题目配图 SVG 反复净化直到稳定，防止嵌套拼接出脚本
-- 拉取模型列表只允许 http/https 地址，去掉末尾斜杠改用无回溯实现
-- 升级 global-agent 4 与 KaTeX 0.19，修复依赖漏洞和 http 模块代理未生效
-- 「关于」页链接指向本项目仓库，更新版权说明
+- 增强 pre-push 钩子对 Windows 环境 python 路径的兼容性
+- 修复桌面端单用户免密登录与管理员会话绑定
+- 移除冗余自动认证同步逻辑解决页面闪烁
 
-**完整变更**：https://github.com/margrop/wrong-notebook/compare/v2026.10.22...v2026.10.23
-
-## [2026.10.22](https://github.com/margrop/wrong-notebook/releases/tag/v2026.10.22) - 2026-10-22
-
-### ✨ 新功能
-- 默认 AI 渠道改为 MiniMax，OpenAI 和 Gemini 移至渠道列表末尾
-- 新增 Kimi 官方大模型渠道，默认使用 kimi-k3
-- 新增 DeepSeek 官方大模型渠道，默认使用 deepseek-flash
-- 新增智谱 GLM 官方大模型渠道，默认使用 glm-5.3-flash
-- 新增 MiniMax 官方大模型渠道，默认使用 MiniMax-M3.1-Flash
-- OpenAI 渠道默认模型改为 gpt-6.1-sol
-- AI 识别知识点时将题目与完整解答过程一并提交
-- 精简安装包中的 Prisma 文件，飞牛OS 和桌面版体积减半
-
-### 🛠 修复
-- 补全错题本筛选与原题图片按钮的英文翻译
-
-**完整变更**：https://github.com/margrop/wrong-notebook/compare/v2026.10.21...v2026.10.22
-
-## [2026.10.21](https://github.com/margrop/wrong-notebook/releases/tag/v2026.10.21) - 2026-10-21
-
-### ✨ 新功能
-- 增加 npm、Windows、macOS、Linux、飞牛OS 全平台安装包
-
-**完整变更**：https://github.com/margrop/wrong-notebook/compare/v2026.10.20...v2026.10.21
-
-## [2026.10.20](https://github.com/margrop/wrong-notebook/releases/tag/v2026.10.20) - 2026-10-20
-
-- 首个正式版本，此前的改动见 Git 提交历史
+### 📦 其他变更
+- 初始化 Mathlib 项目
 

@@ -286,10 +286,14 @@ function buildDesktop() {
     copy(path.join(PACKAGING, 'desktop'), stage);
     copy(BUNDLE, path.join(stage, 'server'));
     fs.copyFileSync(path.join(ROOT, 'public', 'icons', 'icon.png'), path.join(stage, 'icon.png'));
+    const desktopVersion = /^\d+\.\d+$/.test(version) ? `${version}.0` : version;
+    const pkg = readJson(path.join(stage, 'package.json'));
+    pkg.version = desktopVersion;
+    writeJson(path.join(stage, 'package.json'), pkg);
     run('npm', ['install', '--no-audit', '--no-fund'], { cwd: stage });
     log('electron-builder 打包');
     const builderCli = path.join(stage, 'node_modules', 'electron-builder', 'cli.js');
-    run(process.execPath, [builderCli, '--publish', 'never', `-c.extraMetadata.version=${version}`, ...flags._], { cwd: stage });
+    run(process.execPath, [builderCli, '--publish', 'never', `-c.extraMetadata.version=${desktopVersion}`, ...flags._], { cwd: stage });
     verifyDesktopOutput(path.join(stage, 'release'));
 }
 

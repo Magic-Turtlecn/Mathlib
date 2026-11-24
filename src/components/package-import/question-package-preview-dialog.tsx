@@ -79,7 +79,7 @@ export function QuestionPackagePreviewDialog({
     const [showSvgEditor, setShowSvgEditor] = useState(() => Boolean(packageData.figureSvg));
 
     const updateDraft = (fields: Partial<ParsedQuestionPackage>) => {
-        setDraft((prev) => (prev ? { ...prev, ...fields } : null));
+        setDraft((prev) => ({ ...prev, ...fields }));
         setIsDirty(true);
     };
 
@@ -451,7 +451,7 @@ export function QuestionPackagePreviewDialog({
                                                     {opt.label}
                                                 </Badge>
                                                 <Input
-                                                    value={opt.text}
+                                                    value={opt.text ?? ""}
                                                     onChange={(e) => handleOptionTextChange(idx, e.target.value)}
                                                     placeholder={`选项 ${opt.label} 内容`}
                                                     className="h-8 text-xs flex-1"

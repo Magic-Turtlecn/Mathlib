@@ -5,7 +5,7 @@ import { sanitizeSvgAnimation } from '../svg-animation';
 import { parseLatexFix } from './latex-fix';
 import type { LatexFixInput, LatexFixResult } from './latex-fix';
 import { getAppConfig } from '../config';
-import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, parseDifficultyStars, parseFigure, parseQuestionType } from './schema';
+import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, parseDifficultyStars, parseFigure, parseQuestionType, sanitizeOptions } from './schema';
 import { prefetchSubjectTags } from './tag-service';
 import { createLogger } from '../logger';
 import { AI_OUTPUT_TRUNCATED, withTruncationRetry } from './truncation';
@@ -119,6 +119,7 @@ export class AzureOpenAIProvider implements AIService {
         // Process requiresImage
         const requiresImage = requiresImageRaw?.toLowerCase().trim() === 'true';
         const mistakeStatus = normalizeMistakeStatusForSave(mistakeStatusRaw, wrongAnswerText);
+        const options = sanitizeOptions(this.extractTag(text, "options"));
 
         // Construct Result
         const result: ParsedQuestion = {
@@ -134,6 +135,7 @@ export class AzureOpenAIProvider implements AIService {
             difficultyStars: parseDifficultyStars(this.extractTag(text, "difficulty_stars")),
             questionType: parseQuestionType(this.extractTag(text, "question_type"), questionText, answerText, analysis),
             ...parseFigure(this.extractTag(text, "has_figure"), this.extractTag(text, "figure_svg")),
+            ...(options ? { options } : {}),
         };
 
         // Final Schema Validation

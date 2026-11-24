@@ -83,6 +83,7 @@ interface ImportData {
         questionType?: string | null;    // choice | fill_in | solution
         hasFigure?: boolean;             // 旧版导出文件没有该字段
         figureSvg?: string | null;       // 旧版导出文件没有该字段
+        options?: string | null;         // 选择题选项结构化 JSON
         // 以下字段 version 2 起导入，version 1 文件中即使有也按同样规则处理
         geogebraCommands?: string | null;
         svgAnimation?: string | null;
@@ -146,6 +147,7 @@ interface ImportData {
             answerText: string | null;
             analysis: string | null;
             figureSvg: string | null;
+            options?: string | null;
             error: string | null;
         }>;
     }>;
@@ -406,6 +408,7 @@ export async function POST(req: Request) {
                         questionType: item.questionType || 'solution',
                         hasFigure: item.hasFigure === true || sanitizeFigureSvg(item.figureSvg) !== null,
                         figureSvg: sanitizeFigureSvg(item.figureSvg),
+                        options: typeof item.options === 'string' && item.options ? item.options : null,
                         geogebraCommands: typeof item.geogebraCommands === 'string' && item.geogebraCommands ? item.geogebraCommands : null,
                         svgAnimation: sanitizeSvgAnimation(item.svgAnimation),
                         svgAnimationEn: sanitizeSvgAnimation(item.svgAnimationEn),
@@ -529,6 +532,7 @@ export async function POST(req: Request) {
                             answerText: question.answerText,
                             analysis: question.analysis,
                             figureSvg: sanitizeFigureSvg(question.figureSvg),
+                            options: typeof question.options === 'string' && question.options ? question.options : null,
                             error: question.error,
                         },
                     });

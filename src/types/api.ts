@@ -93,6 +93,7 @@ export interface ErrorItem {
     questionType?: QuestionType | string | null; // 题型：choice | fill_in | solution
     hasFigure?: boolean;             // 是否有配图
     figureSvg?: string | null;       // AI 重绘的 SVG 配图
+    options?: string | null;         // 结构化选项列表 JSON
 
     createdAt: string;
     updatedAt: string;
@@ -386,6 +387,7 @@ export interface ExamQuestionDetail {
     answerText: string | null;
     analysis: string | null;
     figureSvg?: string | null;
+    options?: string | null;
     error: string | null;
     notebookName: string | null;
     /** 历次录入的结果，按时间正序 */

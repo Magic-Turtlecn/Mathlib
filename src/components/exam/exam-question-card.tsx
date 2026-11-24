@@ -11,6 +11,7 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { RESULT_BADGE_CLASS } from "@/components/mastery-panel";
 import { PracticeResultPicker } from "@/components/practice-result-picker";
 import { QuestionFigure } from "@/components/question-figure";
+import { QuestionOptions } from "@/components/question-options";
 import { ExamQuestionRegenerate } from "@/components/exam/exam-question-regenerate";
 import { useLanguage } from "@/contexts/LanguageContext";
 import type { ExamQuestionDetail, PracticeResult } from "@/types/api";
@@ -93,6 +94,7 @@ export function ExamQuestionCard({ paperId, question, editingResult, onResultCha
                     <>
                         <MarkdownRenderer content={question.questionText} />
                         <QuestionFigure svg={question.figureSvg} />
+                        <QuestionOptions options={question.options} />
                         <button
                             type="button"
                             className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"

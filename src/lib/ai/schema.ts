@@ -2,6 +2,14 @@ import { z } from 'zod';
 import { sanitizeFigureSvg } from '../figure-svg';
 import { inferQuestionType } from '../question-type';
 
+export const QuestionOptionSchema = z.object({
+    label: z.string().min(1),
+    text: z.string().nullable().optional(),
+    figureSvg: z.string().nullable().optional(),
+});
+
+export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
+
 /**
  * Zod schema for validating AI-parsed questions
  * Ensures type safety and business rule compliance
@@ -24,6 +32,7 @@ export const ParsedQuestionSchema = z.object({
     questionType: z.enum(["choice", "fill_in", "solution"]).optional().default("solution"), // choice | fill_in | solution
     hasFigure: z.boolean().optional(), // 题目是否带配图
     figureSvg: z.string().nullable().optional(), // AI 重绘的 SVG 配图（已净化）
+    options: z.array(QuestionOptionSchema).optional(), // 结构化选项列表（支持选项图）
 });
 
 /**
@@ -190,4 +199,33 @@ export function parseQuestionType(
         }
     }
     return inferQuestionType(questionText, answerText, analysis);
+}
+
+/**
+ * 校验并净化选项数组中的各个 figureSvg
+ */
+export function sanitizeOptions(rawOptions: unknown): QuestionOption[] | null {
+    if (!rawOptions) return null;
+    let list = rawOptions;
+    if (typeof rawOptions === 'string') {
+        try {
+            list = JSON.parse(rawOptions);
+        } catch {
+            return null;
+        }
+    }
+    if (!Array.isArray(list)) return null;
+
+    const result: QuestionOption[] = [];
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const label = String((item as Record<string, unknown>).label || '').trim();
+        if (!label) continue;
+        const rawText = (item as Record<string, unknown>).text;
+        const text = typeof rawText === 'string' && rawText.trim() ? rawText.trim() : null;
+        const rawSvg = (item as Record<string, unknown>).figureSvg;
+        const figureSvg = typeof rawSvg === 'string' ? sanitizeFigureSvg(rawSvg) : null;
+        result.push({ label, text, figureSvg });
+    }
+    return result.length > 0 ? result : null;
 }

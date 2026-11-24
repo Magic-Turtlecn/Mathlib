@@ -16,6 +16,7 @@ import { AppConfig } from "@/types/api";
 import type { PracticeResult } from "@/types/api";
 import { PracticeResultCard } from "@/components/practice-result-card";
 import { QuestionFigure } from "@/components/question-figure";
+import { QuestionOptions } from "@/components/question-options";
 import { frontendLogger } from "@/lib/frontend-logger";
 import type { LastPractice } from "@/lib/last-practice";
 import { matchAnswer } from "@/lib/answer-match";
@@ -309,6 +310,12 @@ function PracticeContent() {
                             )}
                             <MarkdownRenderer content={question.questionText} className="font-medium" />
                             <QuestionFigure svg={question.figureSvg} />
+                            <QuestionOptions
+                                options={question.options}
+                                selectedLabel={userAnswer}
+                                onSelect={isSubmitted ? undefined : (label) => setUserAnswer(label)}
+                                showRadio
+                            />
                         </CardContent>
                     </Card>
 

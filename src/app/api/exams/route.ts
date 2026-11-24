@@ -162,6 +162,7 @@ export async function POST(req: Request) {
                         answerText: source.answerText,
                         analysis: source.analysis,
                         figureSvg: source.figureSvg,
+                        options: source.options,
                         status: 'ready',
                     })),
                 },

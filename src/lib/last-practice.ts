@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { QuestionOptionSchema } from './ai/schema';
 
 /**
  * 每道错题暂存最近一次生成的举一反三题目与解答（存于 ErrorItem.lastPractice），
@@ -10,6 +11,7 @@ const LastPracticeSchema = z.object({
     analysis: z.string(),
     subject: z.string().optional(),
     figureSvg: z.string().nullable().optional(),
+    options: z.array(QuestionOptionSchema).nullable().optional(),
     difficulty: z.enum(['easy', 'medium', 'hard', 'harder']),
     generatedAt: z.string(),
 });

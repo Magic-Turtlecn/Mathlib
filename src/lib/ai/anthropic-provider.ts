@@ -5,7 +5,7 @@ import { sanitizeSvgAnimation } from '../svg-animation';
 import { parseLatexFix } from './latex-fix';
 import type { LatexFixInput, LatexFixResult } from './latex-fix';
 import { getAppConfig } from '../config';
-import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, extractJsonObject, parseDifficultyStars, parseFigure, parseQuestionType } from './schema';
+import { safeParseParsedQuestion, parseMasteryEvaluation, parseAnswerGrading, normalizeSubject, parseTagSuggestion, extractJsonObject, parseDifficultyStars, parseFigure, parseQuestionType, sanitizeOptions } from './schema';
 import { prefetchSubjectTags } from './tag-service';
 import { createLogger } from '../logger';
 import { trimTrailingSlashes } from '../utils';
@@ -80,6 +80,7 @@ function parseQuestionResponse(text: string): ParsedQuestion {
     }
 
     const wrongAnswerText = extractTag(text, "wrong_answer_text") || "";
+    const options = sanitizeOptions(extractTag(text, "options"));
     const result: ParsedQuestion = {
         questionText,
         answerText,
@@ -93,6 +94,7 @@ function parseQuestionResponse(text: string): ParsedQuestion {
         difficultyStars: parseDifficultyStars(extractTag(text, "difficulty_stars")),
         questionType: parseQuestionType(extractTag(text, "question_type"), questionText, answerText, analysis),
         ...parseFigure(extractTag(text, "has_figure"), extractTag(text, "figure_svg")),
+        ...(options ? { options } : {}),
     };
 
     const validation = safeParseParsedQuestion(result);

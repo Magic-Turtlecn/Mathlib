@@ -56,6 +56,7 @@ export interface SelectedExamQuestionItem {
     answerText: string | null;
     analysis: string | null;
     figureSvg: string | null;
+    options?: string | null;
 }
 
 import { inferQuestionType, normalizeQuestionType } from "@/lib/question-type";
@@ -109,6 +110,7 @@ export async function selectSourceItems(userId: string, selection: ExamSelection
             answerText: true,
             analysis: true,
             figureSvg: true,
+            options: true,
             _count: { select: { practiceRecords: true } },
         },
     });
@@ -129,6 +131,7 @@ export async function selectSourceItems(userId: string, selection: ExamSelection
         answerText: item.answerText,
         analysis: item.analysis,
         figureSvg: item.figureSvg,
+        options: item.options,
     }));
 }
 
@@ -163,6 +166,7 @@ export async function selectSourceItemsByBlueprint(
             answerText: true,
             analysis: true,
             figureSvg: true,
+            options: true,
             tags: { select: { name: true } },
             knowledgePoints: true,
             _count: { select: { practiceRecords: true } },
@@ -239,6 +243,7 @@ export async function selectSourceItemsByBlueprint(
                 answerText: item.answerText,
                 analysis: item.analysis,
                 figureSvg: item.figureSvg,
+                options: item.options,
             });
         }
     }

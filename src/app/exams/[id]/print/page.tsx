@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { BackButton } from "@/components/ui/back-button";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
+import { QuestionOptions } from "@/components/question-options";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { apiClient } from "@/lib/api-client";
@@ -119,6 +120,7 @@ export default function ExamPrintPage() {
                                 </div>
                                 <MarkdownRenderer content={question.questionText!} />
                                 <QuestionFigure svg={question.figureSvg} />
+                                <QuestionOptions options={question.options} isPrint />
                                 <div className="exam-answer-space" />
                             </section>
                         ))}

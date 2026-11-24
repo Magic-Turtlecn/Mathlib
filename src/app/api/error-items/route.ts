@@ -15,6 +15,7 @@ import { scheduleMasteryEvaluation } from "@/lib/mastery";
 import { findDuplicateQuestion, recordDuplicateQuestion, runQuestionImportTransaction } from "@/lib/question-deduplication";
 import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
 import { MAX_SVG_ANIMATION_LENGTH, sanitizeSvgAnimation } from "@/lib/svg-animation";
+import { sanitizeOptions } from "@/lib/ai/schema";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { getAppTimeZone } from "@/lib/config";
 import { inferQuestionType } from "@/lib/question-type";
@@ -41,6 +42,7 @@ const importSchema = z.object({
     questionType: z.enum(['choice', 'fill_in', 'solution']).nullish(),
     hasFigure: z.boolean().optional(),
     figureSvg: z.string().max(MAX_FIGURE_SVG_LENGTH).nullish(),
+    options: z.union([z.string(), z.array(z.any())]).nullish(),
     geogebraCommands: z.string().nullish(),
     svgAnimation: z.string().max(MAX_SVG_ANIMATION_LENGTH).nullish(),
 });
@@ -74,6 +76,8 @@ export async function POST(req: Request) {
         const figureSvg = sanitizeFigureSvg(body.figureSvg);
         const hasFigure = !!body.hasFigure || figureSvg !== null;
         const svgAnimation = sanitizeSvgAnimation(body.svgAnimation);
+        const parsedOptions = sanitizeOptions(body.options);
+        const optionsStr = parsedOptions ? JSON.stringify(parsedOptions) : null;
 
         // 记录请求参数（不记录完整图片数据）
         logger.debug({
@@ -197,6 +201,7 @@ export async function POST(req: Request) {
                         questionType: body.questionType || inferQuestionType(questionText, answerText, analysis),
                         hasFigure,
                         figureSvg,
+                        options: optionsStr,
                         geogebraCommands: geogebraCommands || null,
                         svgAnimation: svgAnimation || null,
                         masteryLevel: 0,

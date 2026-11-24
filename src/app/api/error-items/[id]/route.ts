@@ -10,6 +10,7 @@ import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { sanitizeSvgAnimation } from "@/lib/svg-animation";
 import { normalizeQuestionType } from "@/lib/question-type";
+import { sanitizeOptions } from "@/lib/ai/schema";
 
 const logger = createLogger('api:error-items:id');
 
@@ -81,7 +82,7 @@ export async function PUT(
         }
 
         const body = await req.json();
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation } = body;
+        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation, options } = body;
         // 难度星级：1~5 的整数，null 表示清除
         if (difficultyStars !== undefined && difficultyStars !== null
             && !(Number.isInteger(difficultyStars) && difficultyStars >= 1 && difficultyStars <= 5)) {
@@ -133,6 +134,10 @@ export async function PUT(
         if (geogebraCommands !== undefined) updateData.geogebraCommands = geogebraCommands || null;
         if (svgAnimation !== undefined) updateData.svgAnimation = sanitizeSvgAnimation(svgAnimation);
         if (difficultyStars !== undefined) updateData.difficultyStars = difficultyStars;
+        if (options !== undefined) {
+            const parsed = sanitizeOptions(options);
+            updateData.options = parsed ? JSON.stringify(parsed) : null;
+        }
         if (questionType !== undefined && (questionType === null || ['choice', 'fill_in', 'solution'].includes(questionType))) {
             updateData.questionType = questionType;
         }

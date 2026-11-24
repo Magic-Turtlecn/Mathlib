@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { BackButton } from "@/components/ui/back-button";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
+import { QuestionOptions } from "@/components/question-options";
 import { apiClient } from "@/lib/api-client";
 import { ErrorItem, PaginatedResponse } from "@/types/api";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -269,6 +270,7 @@ function PrintPreviewContent() {
                                     <MarkdownRenderer content={item.questionText} />
                                     {/* 有 SVG 配图时打印配图，不再打印拍照原图 */}
                                     <QuestionFigure svg={item.figureSvg} />
+                                    <QuestionOptions options={item.options} isPrint />
                                 </div>
                             ) : (
                                 item.originalImageUrl && (

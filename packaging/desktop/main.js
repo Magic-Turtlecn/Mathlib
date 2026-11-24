@@ -30,6 +30,8 @@ const serverRoot = app.isPackaged
 let win = null;
 let server = null;
 let baseUrl = '';
+let serverReady = false;
+let startupHistoryCleared = false;
 let quitting = false;
 let isManualCheck = false;
 
@@ -50,12 +52,12 @@ async function waitForHealthy(url, timeoutMs) {
     while (Date.now() < deadline) {
         if (!server || server.exitCode !== null) throw new Error('服务进程已退出');
         try {
-            const res = await fetch(`${url}/api/health`);
+            const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1000) });
             if (res.ok) return;
         } catch {
             // 服务尚未监听
         }
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error('等待服务启动超时');
 }
@@ -117,12 +119,35 @@ function stopServer() {
 }
 
 const LOADING_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib</title>
-<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
-font-family:system-ui,sans-serif;color:#555;background:#fafafa}
-@media(prefers-color-scheme:dark){body{background:#1f1f1f;color:#ccc}}</style>
-<p>Mathlib 正在启动，首次运行需要初始化数据库，请稍候…</p>`;
+<style>
+  body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
+  font-family:system-ui,-apple-system,"Microsoft YaHei UI",sans-serif;color:#555;background:#fafafa}
+  .wrap{display:flex;align-items:center;gap:12px;font-size:15px}
+  .spin{width:16px;height:16px;border:2px solid #d4d4d8;border-top-color:#6366f1;
+  border-radius:50%;animation:s .8s linear infinite}
+  @keyframes s{to{transform:rotate(360deg)}}
+  @media(prefers-color-scheme:dark){body{background:#1f1f1f;color:#ccc}.spin{border-color:#3f3f46;border-top-color:#818cf8}}
+</style>
+<div class="wrap"><div class="spin"></div><span>Mathlib 正在启动，请稍候…</span></div>`;
+
+function clearWindowHistory(targetWin) {
+    if (!targetWin || targetWin.isDestroyed()) return;
+    const wc = targetWin.webContents;
+    if (wc.navigationHistory && typeof wc.navigationHistory.clear === 'function') {
+        wc.navigationHistory.clear();
+    } else if (typeof wc.clearHistory === 'function') {
+        wc.clearHistory();
+    }
+}
+
+function loadMainApp() {
+    if (!win || !baseUrl) return;
+    serverReady = true;
+    win.loadURL(baseUrl);
+}
 
 function createWindow() {
+    startupHistoryCleared = false;
     win = new BrowserWindow({
         width: 1280,
         height: 860,
@@ -132,7 +157,12 @@ function createWindow() {
         icon: path.join(__dirname, 'icon.png'),
         autoHideMenuBar: true,
         show: false,
-        webPreferences: { contextIsolation: true, sandbox: true },
+        webPreferences: {
+            contextIsolation: true,
+            sandbox: true,
+            // 避免等待期间窗口被遮挡时 Chromium 节流渲染导致界面迟滞
+            backgroundThrottling: false,
+        },
     });
     win.once('ready-to-show', () => win.show());
     win.on('closed', () => { win = null; });
@@ -143,11 +173,28 @@ function createWindow() {
         return { action: 'deny' };
     });
     win.webContents.on('will-navigate', (event, url) => {
-        if (url.startsWith('data:') || (baseUrl && url.startsWith(baseUrl))) return;
+        if (!serverReady && url.startsWith('data:')) return;
+        if (baseUrl && url.startsWith(baseUrl)) return;
         event.preventDefault();
-        shell.openExternal(url);
+        if (!url.startsWith('data:')) shell.openExternal(url);
     });
-    if (baseUrl) win.loadURL(baseUrl);
+    win.webContents.on('did-finish-load', () => {
+        if (!win || win.isDestroyed()) return;
+        const currentUrl = win.webContents.getURL();
+        if (serverReady && baseUrl && currentUrl.startsWith('data:')) {
+            loadMainApp();
+            return;
+        }
+        if (!startupHistoryCleared && baseUrl && currentUrl.startsWith(baseUrl)) {
+            startupHistoryCleared = true;
+            // 仅在首次进入主界面时清空启动占位页历史，保留之后页内前进/后退
+            clearWindowHistory(win);
+            if (!win.isMinimized() && win.isVisible()) {
+                win.focus();
+            }
+        }
+    });
+    if (serverReady && baseUrl) loadMainApp();
     else win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
 }
 
@@ -331,7 +378,7 @@ async function boot() {
         app.quit();
         return;
     }
-    if (win) win.loadURL(baseUrl);
+    loadMainApp();
 
     setupAutoUpdater();
     setTimeout(() => {

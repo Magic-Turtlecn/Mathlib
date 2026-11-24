@@ -145,6 +145,59 @@ function useBundledQueryEngine(env) {
     }
 }
 
+/** 读取迁移目录中的所有合法迁移名（按名称排序） */
+function listMigrationNames(migrationsDir) {
+    if (!fs.existsSync(migrationsDir)) return [];
+    return fs.readdirSync(migrationsDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(migrationsDir, entry.name, 'migration.sql')))
+        .map((entry) => entry.name)
+        .sort();
+}
+
+/**
+ * 轻量判断是否存在未应用的数据库迁移，避免每次冷/热启动都拉起 Prisma CLI 与 schema-engine。
+ * 任一校验异常或缺少迁移记录时回退为 true，交由 `prisma migrate deploy` 兜底。
+ */
+function hasPendingMigrations(dbFile, migrationsDir) {
+    const expectedNames = listMigrationNames(migrationsDir);
+    if (expectedNames.length === 0) return false;
+    if (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0) return true;
+
+    let db = null;
+    try {
+        const { DatabaseSync } = require('node:sqlite');
+        db = new DatabaseSync(dbFile, { readOnly: true });
+        const table = db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'")
+            .get();
+        if (!table) return true;
+
+        const rows = db
+            .prepare('SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations')
+            .all();
+        const appliedNames = new Set();
+        for (const row of rows) {
+            if (row.finished_at == null && row.rolled_back_at == null) {
+                return true;
+            }
+            if (row.finished_at != null && row.rolled_back_at == null) {
+                appliedNames.add(row.migration_name);
+            }
+        }
+        return expectedNames.some((name) => !appliedNames.has(name));
+    } catch {
+        return true;
+    } finally {
+        if (db) {
+            try {
+                db.close();
+            } catch {
+                // 忽略只读连接关闭异常
+            }
+        }
+    }
+}
+
 function prepare(options = {}) {
     const dataDir = path.resolve(options.dataDir || defaultDataDir());
     const configDir = path.join(dataDir, 'config');
@@ -174,14 +227,19 @@ function prepare(options = {}) {
     if (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0) {
         const seed = path.join(APP_DIR, 'prisma', 'seed.db');
         if (fs.existsSync(seed)) {
-            console.log('[wrong-notebook] 初始化数据库（默认管理员 admin@localhost / 123456，登录后请立即修改密码）');
+            console.log('[wrong-notebook] 初始化数据库（预置数据结构与系统知识点）');
             fs.copyFileSync(seed, dbFile);
         }
     }
 
-    console.log('[wrong-notebook] 正在执行数据库迁移...');
-    if (!runPrisma(['migrate', 'deploy', '--schema', path.join(APP_DIR, 'prisma', 'schema.prisma')], env)) {
-        throw new Error('数据库迁移失败，已停止启动');
+    const migrationsDir = path.join(APP_DIR, 'prisma', 'migrations');
+    if (hasPendingMigrations(dbFile, migrationsDir)) {
+        console.log('[wrong-notebook] 正在执行数据库迁移...');
+        if (!runPrisma(['migrate', 'deploy', '--schema', path.join(APP_DIR, 'prisma', 'schema.prisma')], env)) {
+            throw new Error('数据库迁移失败，已停止启动');
+        }
+    } else {
+        console.log('[wrong-notebook] 数据库结构已是最新，跳过重复迁移检查');
     }
     return { dataDir, dbFile, env, version };
 }
@@ -199,7 +257,16 @@ function start(options = {}) {
     require(path.join(APP_DIR, 'server.js'));
 }
 
-module.exports = { prepare, start, parseArgs, defaultDataDir, sqliteUrl, ensureSecret };
+module.exports = {
+    prepare,
+    start,
+    parseArgs,
+    defaultDataDir,
+    sqliteUrl,
+    ensureSecret,
+    listMigrationNames,
+    hasPendingMigrations,
+};
 
 if (require.main === module) {
     try {

@@ -25,6 +25,7 @@ interface ErrorItemCardProps {
     onToggleSelect: () => void;
     selectedTag: string | null;
     onTagClick: (tag: string) => void;
+    onItemClick?: (item: ErrorItem) => void;
 }
 
 /** 题干第一段去掉 Markdown/LaTeX 格式后的摘要 */
@@ -34,7 +35,7 @@ function summarize(questionText: string | null | undefined): string {
 }
 
 /** 题目列表卡片：编号、摘要、星级和知识点 */
-export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, selectedTag, onTagClick }: ErrorItemCardProps) {
+export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, selectedTag, onTagClick, onItemClick }: ErrorItemCardProps) {
     const { t } = useLanguage();
     const { timeZone } = useTimeZone();
     const [tagsExpanded, setTagsExpanded] = useState(false);
@@ -42,7 +43,7 @@ export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, sele
     const hiddenCount = tags.length - VISIBLE_TAGS;
 
     return (
-        <div className="relative animate-in fade-in duration-300">
+        <div id={`error-item-${item.id}`} className="relative animate-in fade-in duration-300">
             {/* 选择模式下的复选框 */}
             {selectMode && (
                 <div
@@ -56,7 +57,16 @@ export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, sele
                     />
                 </div>
             )}
-            <Link href={selectMode ? "#" : `/error-items/${item.id}`} onClick={(e) => selectMode && e.preventDefault()}>
+            <Link
+                href={selectMode ? "#" : `/error-items/${item.id}`}
+                onClick={(e) => {
+                    if (selectMode) {
+                        e.preventDefault();
+                    } else {
+                        onItemClick?.(item);
+                    }
+                }}
+            >
                 <Card className={`h-full cursor-pointer gap-2 rounded-2xl border pt-4 transition-all hover:-translate-y-0.5 hover:shadow-md ${selectMode && selected ? "ring-2 ring-primary" : "hover:border-primary/40"}`}>
                     <CardHeader className="pb-0">
                         <div className={`flex justify-between items-center ${selectMode ? "pl-7" : ""}`}>

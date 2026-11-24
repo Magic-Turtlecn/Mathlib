@@ -9,6 +9,7 @@ import type { LucideIcon } from "lucide-react";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { clearAllErrorListSnapshots } from "@/lib/error-list-scroll-memory";
 import { cn } from "@/lib/utils";
 
 /** 登录、注册与打印页不显示导航 */
@@ -66,6 +67,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 <Link
                                     key={item.key}
                                     href={item.href}
+                                    onClick={() => {
+                                        if (item.key === "notebooks") {
+                                            clearAllErrorListSnapshots();
+                                        }
+                                    }}
                                     className={cn(
                                         "flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                                         active
@@ -125,6 +131,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             <Link
                                 key={item.key}
                                 href={item.href}
+                                onClick={() => {
+                                    if (item.key === "notebooks") {
+                                        clearAllErrorListSnapshots();
+                                    }
+                                }}
                                 className={cn(
                                     "flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
                                     active ? "text-primary" : "text-muted-foreground"

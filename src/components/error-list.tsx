@@ -18,6 +18,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
 import { DEFAULT_PAGE_SIZE } from "@/lib/constants/pagination";
 import { buildErrorListParams } from "@/lib/error-list-filters";
+import { saveErrorListSnapshot, getAndConsumeErrorListSnapshot } from "@/lib/error-list-scroll-memory";
 import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { locateByShortId } from "@/lib/short-id-client";
@@ -58,11 +59,65 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [isDeleting, setIsDeleting] = useState(false);
 
+    // 状态恢复与滚动位置记忆
+    const [isInitialized, setIsInitialized] = useState(false);
+    const pendingScrollYRef = useRef<number | null>(null);
+    const pendingItemIdRef = useRef<string | null>(null);
+
     const filters: ErrorListFilters = useMemo(() => ({
         subjectId, search, mastery: "all", timeRange: timeFilter, tag: selectedTag,
         gradeSemester: gradeFilter, chapter: chapterFilter, paperLevel: paperLevelFilter,
         questionType: questionTypeFilter,
     }), [subjectId, search, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter, questionTypeFilter]);
+
+    // 追踪筛选条件是否变化（用于判断是否需要重置页码）
+    const prevFiltersRef = useRef(filters);
+
+    // 组件挂载时恢复历史浏览位置和筛选状态（如果有）
+    useEffect(() => {
+        const snapshot = getAndConsumeErrorListSnapshot(subjectId);
+        if (snapshot) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- 会话存储恢复：组件初次挂载时同步恢复上次浏览快照与页码
+            setSearch(snapshot.search);
+            setTimeFilter(snapshot.timeFilter);
+            setGradeFilter(snapshot.gradeFilter);
+            setChapterFilter(snapshot.chapterFilter);
+            setPaperLevelFilter(snapshot.paperLevelFilter);
+            setQuestionTypeFilter(snapshot.questionTypeFilter);
+            setSelectedTag(snapshot.selectedTag);
+            setPage(snapshot.page);
+            pendingScrollYRef.current = snapshot.scrollY;
+            pendingItemIdRef.current = snapshot.clickedItemId ?? null;
+
+            prevFiltersRef.current = {
+                subjectId,
+                search: snapshot.search,
+                mastery: "all",
+                timeRange: snapshot.timeFilter,
+                tag: snapshot.selectedTag,
+                gradeSemester: snapshot.gradeFilter,
+                chapter: snapshot.chapterFilter,
+                paperLevel: snapshot.paperLevelFilter,
+                questionType: snapshot.questionTypeFilter,
+            };
+        }
+        setIsInitialized(true);
+    }, [subjectId]);
+
+    const handleItemClick = useCallback((item: ErrorItem) => {
+        saveErrorListSnapshot(subjectId, {
+            page,
+            search,
+            timeFilter,
+            gradeFilter,
+            chapterFilter,
+            paperLevelFilter,
+            questionTypeFilter,
+            selectedTag,
+            scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+            clickedItemId: item.id,
+        });
+    }, [subjectId, page, search, timeFilter, gradeFilter, chapterFilter, paperLevelFilter, questionTypeFilter, selectedTag]);
 
     const handleFilterChange = ({ gradeSemester, chapter, tag }: KnowledgeFilterChange) => {
         if (gradeSemester !== undefined) setGradeFilter(gradeSemester);
@@ -134,10 +189,9 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
         }
     };
 
-    // 追踪筛选条件是否变化（用于判断是否需要重置页码）
-    const prevFiltersRef = useRef(filters);
-
     useEffect(() => {
+        if (!isInitialized) return;
+
         const filtersChanged = prevFiltersRef.current !== filters;
         prevFiltersRef.current = filters;
 
@@ -148,7 +202,37 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
         }
 
         fetchItems();
-    }, [page, filters, fetchItems]);
+    }, [isInitialized, page, filters, fetchItems]);
+
+    // 数据加载完毕后恢复之前的滚动位置与浏览视角
+    useEffect(() => {
+        if (!loading && items.length > 0 && pendingScrollYRef.current !== null) {
+            const targetScrollY = pendingScrollYRef.current;
+            const targetItemId = pendingItemIdRef.current;
+            pendingScrollYRef.current = null;
+            pendingItemIdRef.current = null;
+
+            requestAnimationFrame(() => {
+                window.scrollTo({
+                    top: targetScrollY,
+                    behavior: "instant" as ScrollBehavior,
+                });
+
+                requestAnimationFrame(() => {
+                    if (targetItemId) {
+                        const el = document.getElementById(`error-item-${targetItemId}`);
+                        if (el) {
+                            const rect = el.getBoundingClientRect();
+                            const inViewport = rect.top >= -100 && rect.bottom <= (window.innerHeight + 100);
+                            if (!inViewport) {
+                                el.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    }, [loading, items]);
 
     return (
         <div className={`space-y-6 ${isSelectMode ? "pb-40 sm:pb-24" : ""}`}>
@@ -166,7 +250,21 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                             const value = search.trim();
                             if (e.key !== "Enter" || !isShortId(value)) return;
                             const id = await locateByShortId(value);
-                            if (id) router.push(`/error-items/${id}`);
+                            if (id) {
+                                saveErrorListSnapshot(subjectId, {
+                                    page,
+                                    search,
+                                    timeFilter,
+                                    gradeFilter,
+                                    chapterFilter,
+                                    paperLevelFilter,
+                                    questionTypeFilter,
+                                    selectedTag,
+                                    scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+                                    clickedItemId: id,
+                                });
+                                router.push(`/error-items/${id}`);
+                            }
                         }}
                     />
                 </div>
@@ -232,6 +330,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                         onToggleSelect={() => toggleSelectItem(item.id)}
                         selectedTag={selectedTag}
                         onTagClick={(tag) => setSelectedTag(selectedTag === tag ? null : tag)}
+                        onItemClick={handleItemClick}
                     />
                 ))}
             </div>

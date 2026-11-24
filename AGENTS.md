@@ -4,29 +4,30 @@
 
 ## 项目概览
 
-wrong-notebook 是一个错题本 Web 应用：上传题目图片或文字，由 AI 识别、解析并打知识点标签，支持错题本管理、练习、统计与打印导出。
+**Mathlib** 是一个聚焦**初中数学**的本地题库与组卷 Web/桌面应用（基于 `wrong-notebook` 演进转型为纯题库系统，已移除错题本、错因分析与复习计划属性）：支持手动输入（粘贴外部大模型/Agent 生成的单题或多题 JSON 数据包并免 API 批量入库）、拍照/文字录入、KaTeX 公式与 SVG 矢量配图展示、知识点平铺检索、以及纯本地原题按题型与知识点配额组卷打印。
 
 - 框架：Next.js 16（App Router）+ React 19 + TypeScript
 - 样式：Tailwind CSS 4 + Radix UI（shadcn/ui 风格组件，见 `components.json`）
-- 数据：Prisma 5 + SQLite（`DATABASE_URL`，开发默认 `file:./dev.db`）
-- 认证：NextAuth v4（用户名密码；Openclaw 集成可用 API Key）
-- AI：Gemini / OpenAI / Azure / Anthropic，多提供商封装于 `src/lib/ai/`
-- 测试：Vitest（单元、集成）、Playwright（E2E）、Python unittest（部署脚本）
+- 数据：Prisma 5 + SQLite（`DATABASE_URL`，开发默认 `file:./dev.db`；桌面端存于 `userData/data`）
+- 运行模式：桌面打包版与本地发行版默认开启单用户免登录模式（`SINGLE_USER_MODE=true`、`NEXT_PUBLIC_SINGLE_USER=true`），打开直达首页，无需注册/登录
+- 桌面壳：Electron（`packaging/desktop/main.js` + `electron-builder` + `electron-updater`），内置独立服务端，发布产物为 Windows 安装版与便携版 `.exe`
+- AI：Gemini / OpenAI / Azure / Anthropic 及国产大模型预设（MiniMax、智谱 GLM、DeepSeek、Kimi），多提供商封装于 `src/lib/ai/`
+- 测试：Vitest（单元、集成）、Playwright（E2E）
 
 ## 目录结构
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/app/` | 页面与路由；`src/app/api/` 为 API 路由 |
-| `src/components/` | React 组件；`ui/` 为基础组件 |
-| `src/lib/` | 业务逻辑与工具：`ai/`、`auth.ts`、`prisma.ts`、`logger.ts`、`api-errors.ts`、`translations.ts` 等 |
-| `src/lib/tag-data/` | 各学科知识点标签数据 |
+| `src/app/` | 页面与路由：主导航含首页录入（`/`）、题库（`/notebooks`）、知识点（`/tags`）、试卷（`/exams`）及详情/打印页；`src/app/api/` 为 API 路由 |
+| `src/components/` | React 组件：录入区（`text-input-zone.tsx`、`package-import/`）、题库列表（`error-list.tsx`）、详情（`error-detail/`）、组卷（`exam/`）、设置（`settings/`）及 `ui/` 基础组件 |
+| `src/lib/` | 业务逻辑与工具：`ai/`、`agent-prompt-template.ts`、`question-package-parser.ts`、`exam.ts`、`exam-print.ts`、`auth.ts`、`prisma.ts`、`logger.ts`、`api-errors.ts`、`translations.ts` 等 |
+| `src/lib/tag-data/` | 初中数学标准知识点树数据（`math.ts` 为主） |
 | `src/__tests__/unit`、`src/__tests__/integration` | Vitest 测试 |
 | `e2e/` | Playwright 测试 |
 | `prisma/` | `schema.prisma`、迁移、种子数据 |
-| `scripts/` | CI、部署、数据迁移和种子脚本；`scripts/package/` 为安装包构建 |
-| `packaging/` | npm、桌面版（Electron）、飞牛OS 安装包的启动器与配置，安卓 App（`android/`，单机版与客户端版），见 `doc/INSTALL_PACKAGES.md` |
-| `doc/` | 项目文档（部署、日志、Markdown、HTTPS 等） |
+| `scripts/` | CI、发版与数据脚本；`scripts/package/` 为安装包构建脚本 |
+| `packaging/` | 启动器（`runtime/launcher.js`）、Windows 桌面端 Electron 壳（`desktop/`）等打包配置 |
+| `doc/` | 项目文档（概览、操作流、安装包、发版、日志、Markdown、HTTPS 等） |
 
 ## 常用命令
 
@@ -53,13 +54,13 @@ bash scripts/ci.sh          # 完整 CI（要求 Node.js 22 及以上，含生�
 
 - TypeScript：避免 `any`，用 `unknown` 或具体类型；类型导入使用 `import type`。捕获的错误用 `@/lib/error-message` 的 `getErrorMessage` / `getApiErrorMessage` 取文本。
 - Lint 必须零警告。确需忽略规则时，只在调用处用 `eslint-disable-next-line` 并写明原因（如 effect 中的数据请求），不要整文件关闭。
-- React：组件需有 Props 类型；超过约 200 行的组件应拆分，子组件放在以页面或功能命名的目录（如 `src/components/settings/`、`error-detail/`），可复用逻辑抽成 `src/lib/use-*.ts` hook。
+- React：组件需有 Props 类型；超过约 200 行的组件应拆分，子组件放在以页面或功能命名的目录（如 `src/components/settings/`、`error-detail/`、`package-import/`、`exam/`），可复用逻辑抽成 `src/lib/use-*.ts` hook。
 - 导入顺序：React/Next → 第三方 → `@/components` → `@/lib` → types → styles。
 - 路径别名 `@/` 指向 `src/`。
 - API 错误使用 `@/lib/api-errors`；日志后端用 `@/lib/logger`，前端用 `@/lib/frontend-logger`，不要直接 `console.log`。
 - 界面文本放在 `@/lib/translations.ts`，组件中用 `t.section.key`，缺省回退英文。中英文 key 必须一致（`translations.test.ts` 会检查）。
 - 页面须同时适配 PC 和移动端（移动优先）。
-- 修改 AI 调用时同步更新所有提供商（`gemini-provider.ts`、`openai-provider.ts`、`azure-provider.ts`、`anthropic-provider.ts`），提示词集中在 `prompts.ts`。
+- 修改 AI 调用时同步更新所有提供商（`gemini-provider.ts`、`openai-provider.ts`、`azure-provider.ts`、`anthropic-provider.ts`），提示词集中在 `prompts.ts` 与 `agent-prompt-template.ts`。
 - MiniMax、智谱 GLM、DeepSeek、Kimi 等国产大模型官方渠道复用 `OpenAIProvider`，默认地址和模型集中在 `src/lib/ai/vendor-presets.ts`；新增渠道只需加预设并同步文档与测试。
 
 ## 安全
@@ -71,7 +72,7 @@ bash scripts/ci.sh          # 完整 CI（要求 Node.js 22 及以上，含生�
 ## 数据库
 
 - 修改 `prisma/schema.prisma` 后使用正式迁移（`npx prisma migrate dev --name <名称>`），并提交 `prisma/migrations/`。
-- 生产环境以 `PRESERVE_EXISTING_DATA=true` 运行，只执行迁移；迁移必须兼容已有数据。
+- 生产与桌面环境只执行增量迁移（`prisma migrate deploy`），迁移必须兼容已有数据。
 
 ## 测试
 
@@ -84,18 +85,15 @@ bash scripts/ci.sh          # 完整 CI（要求 Node.js 22 及以上，含生�
 
 - `main` 为公开主线，禁止反向合并私有部署分支。向 GitHub 推送前运行 `python3 scripts/check-public-history.py <待推送引用>`；每个工作副本用 `git config core.hooksPath .githooks` 启用上传前检查。
 - 分支边界、检查和公开发布流程见 `doc/BRANCH_WORKFLOW.md`。
-
-- 向 GitHub 推送前展示 `git status` 与拟推送的 `git diff`，经用户确认后再执行 `git push`（包括分支、标签和历史重写）。本地 `git add` / `git commit` 及推送 Gitea 无需单独确认。
-- 发布版本默认打预览版标签 `v年.月.日-n`（如 `v2026.10.22-1`，`n` 为当天序号，月日不补零），推送前确认对应提交的 GitHub CI（含 E2E）已通过；正式版标签 `v年.月.日` 必须由用户确认后才能创建和推送。详见 `doc/release-guide.md`。
+- 向 GitHub 推送前展示 `git status` 与拟推送的 `git diff`，经用户确认后再执行 `git push`（包括分支、标签和历史重写）。本地 `git add` / `git commit` 无需单独确认。
+- 版本采用语义化版本（如 `v1.0`、`v1.0.1`；预发布可使用 `-n` 后缀），正式版标签必须由用户确认后才能创建和推送；`.github/workflows/packages.yml` 仅构建并发布 Windows 桌面端（NSIS 安装包与便携版）。详见 `doc/release-guide.md`。
 - 提交信息格式：`<type>: <中文描述>`，type 取 feat / fix / docs / style / refactor / test / chore / ci。
 - 提交信息中不添加 AI 署名。
-- 按功能拆分提交：一次任务包含多个相互独立的需求时，每个需求单独提交；同一需求涉及多个可独立交付的部分（如接入多个提供商）时也逐个提交。每个提交都应能独立通过测试，并包含该功能对应的测试与文档改动；无关的格式化、重构不要混入功能提交。
-- `main` 为公开主线；公开远程名称为 `github`。私有部署分支仅推送到受限远程，禁止将其提交或合并记录带入公开历史。
+- 按功能拆分提交：一次任务包含多个相互独立的需求时，每个需求单独提交；同一需求涉及多个可独立交付的部分时也逐个提交。每个提交都应能独立通过测试，并包含该功能对应的测试与文档改动；无关的格式化、重构不要混入功能提交。
 
 ## 文档同步
 
-- 功能、配置项或默认值变化时，同步更新 `README.md` 与 `README.en.md`，以及受影响的 `doc/`、`doc/wiki/` 页面；Wiki 中文页面改动时同步更新 `doc/wiki/en/` 中对应的英文页面，发布流程见 `doc/WIKI_PUBLISHING.md`。
-- 面向用户的功能变化（如新增 AI 提供商、安装方式）同时更新官网项目 `../wrong-notebook-github-pages`（中文 `index.html` 与英文 `en/index.html`），该项目单独提交并推送。
+- 仅维护中文版 `README.md` 与 `doc/` 文档；功能、配置项、打包方式或默认值变化时，以桌面 Release 产物真实行为为准同步更新 `README.md` 与受影响的 `doc/` 页面。
 
 ## 临时文件
 

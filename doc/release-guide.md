@@ -1,116 +1,52 @@
 # 版本发布指南
 
-本文档说明如何从公开 `main` 发布新版本 Docker 镜像。下例的 `github` 远程指向公开仓库；私有部署分支不能用于公开发版。
+本文档说明 Mathlib 如何从公开 `main` 分支创建版本标签并触发 GitHub Releases 自动构建（含 Windows 桌面端安装包）。
 
 ## 版本标签策略
 
-项目以发布日期作为版本号，分为两类：
+项目采用语义化版本（如 `v1.0`、`v1.0.1`），预发布版本可附加后缀（如 `v1.0.1-1`）：
 
-| 类型 | 格式 | 示例 | 何时使用 |
-| --- | --- | --- | --- |
-| 预览版（默认） | `v年.月.日-n` | `v2026.10.19-1` | 日常发布；`n` 为当天第几次发布，从 1 开始 |
-| 正式版 | `v年.月.日` | `v2026.10.19` | **须经维护者确认后才能打**，AI 代理不得自行创建或推送 |
+| 类型 | 格式示例 | 说明 |
+| --- | --- | --- |
+| 正式版 | `v1.0`、`v1.1.0` | **须经维护者确认后才能创建与推送**，AI 代理不得自行打正式版标签 |
+| 预发布版 | `v1.0.1-1` | 带 `-` 后缀的标签将被 `.github/workflows/release.yml` 标记为 Pre-release |
 
-- 预览版不会更新 Docker `latest`，npm 发布到 `next` 标签，GitHub Release 标记为预发布。
-- 正式版会更新 Docker `latest` 和 npm `latest`，发布前确认对应提交的 CI（含 E2E）已通过。
+推送 `v*` 标签后，GitHub Actions 会并行触发两项工作流：
+1. `.github/workflows/release.yml`：调用 `scripts/release-notes.sh` 生成更新日志并创建 GitHub Release。
+2. `.github/workflows/packages.yml`：在 `windows-latest` 构建 `dist/bundle` 与 Windows x64 桌面版（`Mathlib-Win-Setup-<版本>-x64.exe`、`Mathlib-Win-Portable-<版本>-x64.exe`、`latest.yml`、`*.blockmap`）及 `SHA256SUMS.txt`，自动上传至对应 Release。
 
-- 月、日不补零：2026 年 1 月 5 日写作 `v2026.1.5`，不能写成 `v2026.01.05`（npm 版本号不允许前导零）。
-- 版本号在构建镜像时由 Git 标签自动得出（环境变量 `APP_VERSION`），发版无需修改代码。设置页「关于」和 `/api/health` 显示该版本号（不含 `v`）。
-  - 推送标签触发的构建使用标签本身的版本，如 `2026.10.19`。
-  - 其他构建（`scripts/build-image.sh`、手动镜像构建）使用 `git describe` 的结果；标签之后还有提交时形如 `2026.10.19-3-gabc1234`。
-  - 取不到标签时（本地开发、浅克隆）回退到 `package.json` 的 `version`，该字段无需随发版更新。
+> 版本号由构建工作流自动从标签（去掉前缀 `v`）提取并传入 `PACKAGE_VERSION`，用于桌面端 `electron-builder` 产物命名与 `electron-updater` 更新检查。
 
 ## 发布操作流程
 
-### 1. 确保代码已提交
+### 1. 确保代码与文档已提交
 
 ```bash
 git status
 git add .
-git commit -m "feat: 新功能描述"
-git push github main
+git commit -m "docs: 同步发布说明与文档"
+git push origin main
 ```
 
 ### 2. 正式版：更新 CHANGELOG.md
 
-预览版跳过此步。正式版发布前，用 `scripts/changelog.sh` 把自上一个正式版以来的提交写入 [CHANGELOG.md](../CHANGELOG.md)，提交后再在该提交上打标签：
+正式版发布前，使用 `scripts/changelog.sh` 生成 [CHANGELOG.md](../CHANGELOG.md) 并提交：
 
 ```bash
-bash scripts/changelog.sh v2026.10.19
+bash scripts/changelog.sh v1.0.1
 git add CHANGELOG.md
-git commit -m "docs: 更新 CHANGELOG，发布 v2026.10.19"
-git push github main
+git commit -m "docs: 更新 CHANGELOG，发布 v1.0.1"
+git push origin main
 ```
 
-CHANGELOG.md 与 GitHub Release 说明使用同一脚本（`scripts/release-notes.sh`）按提交信息分类生成，每次运行都会整体重写，手动修改会被覆盖；因此提交信息应写成用户能看懂的改动说明。
-
-### 3. 创建版本标签
+### 3. 创建并推送版本标签
 
 ```bash
-# 默认创建预览版标签（当天日期 + 序号）
-git tag v2026.10.19-1
-
 # 正式版标签须经维护者确认后再创建
-git tag v2026.10.19
-
-# 或指定提交创建标签
-git tag v2026.10.19 <commit-sha>
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
-### 4. 推送标签触发构建
+### 4. 查看构建与发布产物
 
-```bash
-python3 scripts/check-public-history.py v2026.10.19-1
-git push github v2026.10.19-1
-git push origin v2026.10.19-1
-```
-
-首次发布后，GHCR 镜像默认为私有，需在 GitHub 的 Packages → wrong-notebook → Package settings 中改为 Public。
-
-### 5. 查看构建状态
-
-访问 GitHub 仓库的 **Actions** 页面查看构建进度。
-
-## 自动生成的镜像标签
-
-推送 `v2026.10.19` 标签后，CI 自动生成以下镜像标签：
-
-| 标签 | 说明 |
-|------|------|
-| `2026.10.19` | 精确版本号 |
-| `2026.10` | 当月最新版本 |
-| `2026` | 当年最新版本 |
-| `latest` | 最新版本 |
-| `sha-xxxxxxx` | Git commit 短哈希 |
-
-## 用户部署方式
-
-```yaml
-# docker-compose.yml
-services:
-  wrong-notebook:
-    # 推荐：锁定精确版本
-    image: ghcr.io/margrop/wrong-notebook:2026.10.19
-    
-    # 或：自动获取当月更新
-    image: ghcr.io/margrop/wrong-notebook:2026.10
-    
-    # 不推荐：始终最新（生产环境慎用）
-    image: ghcr.io/margrop/wrong-notebook:latest
-```
-
-## 常用命令
-
-```bash
-# 查看所有标签
-git tag -l
-
-# 删除本地标签
-git tag -d v2026.10.19
-
-# 删除远程标签
-git push github --delete v2026.10.19
-
-# 查看标签对应的提交
-git show v2026.10.19
-```
+访问 GitHub 仓库 `Magic-Turtlecn/Mathlib` 的 **Actions** 与 **Releases** 页面确认安装包上传完成。

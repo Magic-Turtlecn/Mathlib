@@ -1,6 +1,6 @@
 {
   "name": "mathlib",
-  "version": "2026.10.19",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "scripts": {

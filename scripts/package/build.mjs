@@ -258,9 +258,10 @@ function buildNpm() {
     const schemaFile = path.join(out, 'prisma', 'schema.prisma');
     fs.writeFileSync(schemaFile, fs.readFileSync(schemaFile, 'utf8').replace(/^\s*binaryTargets\s*=.*\n/m, ''));
 
+    const npmVersion = /^\d+\.\d+$/.test(version) ? `${version}.0` : version;
     writeJson(path.join(out, 'package.json'), {
         name: 'wrong-notebook',
-        version,
+        version: npmVersion,
         description: '错题本：上传题目图片，由 AI 识别、解析并标注知识点，支持练习、统计与打印导出',
         keywords: ['wrong-notebook', 'mistake-notebook', '错题本', 'ai', 'education'],
         homepage: 'https://github.com/margrop/wrong-notebook',

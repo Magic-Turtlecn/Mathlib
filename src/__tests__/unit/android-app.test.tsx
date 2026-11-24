@@ -137,8 +137,16 @@ describe('androidVersionCode', () => {
         expect(androidVersionCode('2026.10.22-3-gabc1234')).toBe(2026102203);
     });
 
+    it('支持语义化版本号（如 v1.0、1.0.0）', () => {
+        expect(androidVersionCode('1.0')).toBeGreaterThan(2026112499);
+        expect(androidVersionCode('v1.0')).toBe(androidVersionCode('1.0'));
+        expect(androidVersionCode('1.0-1')).toBeLessThan(androidVersionCode('1.0'));
+        expect(androidVersionCode('1.0')).toBeLessThan(androidVersionCode('1.1'));
+    });
+
     it('无法识别的版本号或越界序号报错', () => {
-        expect(() => androidVersionCode('1.0.0')).toThrow();
+        expect(() => androidVersionCode('invalid-version')).toThrow();
         expect(() => androidVersionCode('2026.10.22-99')).toThrow();
+        expect(() => androidVersionCode('1.0-99')).toThrow();
     });
 });

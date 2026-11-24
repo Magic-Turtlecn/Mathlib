@@ -1,23 +1,18 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import {
     Loader2,
     PenLine,
     Sparkles,
     Copy,
     CheckCircle2,
-    ArrowRight,
-    Edit3,
     ChevronDown,
     ChevronUp,
-    Layers,
-    ListCollapse,
 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
@@ -26,6 +21,9 @@ import {
     type ParsedQuestionPackage,
 } from "@/lib/question-package-parser";
 import { UNIVERSAL_AGENT_SYSTEM_PROMPT } from "@/lib/agent-prompt-template";
+import { PackageBatchPanel } from "./package-import/package-batch-panel";
+import { PackageSinglePanel } from "./package-import/package-single-panel";
+import { QuestionPackagePreviewDialog } from "./package-import/question-package-preview-dialog";
 
 interface TextInputZoneProps {
     onSubmit: (questionText: string) => Promise<void>;
@@ -49,15 +47,31 @@ export function TextInputZone({
     const [isSavingDirect, setIsSavingDirect] = useState(false);
     const [savingProgress, setSavingProgress] = useState<{ current: number; total: number } | null>(null);
     const [showPromptHelp, setShowPromptHelp] = useState(false);
-    const [showAllItems, setShowAllItems] = useState(false);
 
-    // 实时检测输入内容是否为结构化题包（支持单题或多题数组）
-    const parsedPackages = useMemo(() => {
+    // 解析题包与选择状态
+    const [unselectedIndices, setUnselectedIndices] = useState<Set<number>>(new Set());
+    const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+
+    // 实时解析输入内容
+    const packages = useMemo(() => {
         return tryParseQuestionPackages(questionText);
     }, [questionText]);
 
-    const isMultiPackage = parsedPackages && parsedPackages.length > 1;
-    const singlePackage = parsedPackages && parsedPackages.length > 0 ? parsedPackages[0] : null;
+    // 勾选状态：默认全选，扣除用户反选的 unselectedIndices
+    const selectedIndices = useMemo(() => {
+        const set = new Set<number>();
+        if (!packages) return set;
+        for (let i = 0; i < packages.length; i++) {
+            if (!unselectedIndices.has(i)) {
+                set.add(i);
+            }
+        }
+        return set;
+    }, [packages, unselectedIndices]);
+
+    const isMultiPackage = Boolean(packages && packages.length > 1);
+    const isSinglePackage = Boolean(packages && packages.length === 1);
+    const singlePackage = packages && packages.length > 0 ? packages[0] : null;
 
     const handleCopyPrompt = async () => {
         try {
@@ -68,8 +82,80 @@ export function TextInputZone({
         }
     };
 
+    // 勾选与反选控制（记录用户主动取消勾选的索引）
+    const handleToggleSelect = useCallback((index: number) => {
+        setUnselectedIndices((prev) => {
+            const next = new Set(prev);
+            if (next.has(index)) {
+                next.delete(index);
+            } else {
+                next.add(index);
+            }
+            return next;
+        });
+    }, []);
+
+    const handleSelectAll = useCallback(() => {
+        setUnselectedIndices(new Set());
+    }, []);
+
+    const handleInvertSelection = useCallback(() => {
+        if (!packages) return;
+        setUnselectedIndices((prev) => {
+            const next = new Set<number>();
+            packages.forEach((_, idx) => {
+                if (!prev.has(idx)) {
+                    next.add(idx);
+                }
+            });
+            return next;
+        });
+    }, [packages]);
+
+    const handleDeselectAll = useCallback(() => {
+        if (!packages) return;
+        setUnselectedIndices(new Set(packages.map((_, i) => i)));
+    }, [packages]);
+
+    // 保存修改的题目并同步到输入框 JSON
+    const handleSavePackage = useCallback(
+        (index: number, updatedPackage: ParsedQuestionPackage) => {
+            if (!packages) return;
+            const updated = [...packages];
+            updated[index] = updatedPackage;
+            if (updated.length === 1) {
+                setQuestionText(JSON.stringify(updated[0], null, 2));
+            } else {
+                setQuestionText(JSON.stringify(updated, null, 2));
+            }
+        },
+        [packages]
+    );
+
+    // 从待录入列表中移除某题
+    const handleRemovePackage = useCallback(
+        (index: number) => {
+            if (!packages) return;
+            const updated = packages.filter((_, idx) => idx !== index);
+            if (updated.length === 0) {
+                setQuestionText("");
+                setUnselectedIndices(new Set());
+            } else if (updated.length === 1) {
+                setQuestionText(JSON.stringify(updated[0], null, 2));
+            } else {
+                setQuestionText(JSON.stringify(updated, null, 2));
+            }
+        },
+        [packages]
+    );
+
+    // 单题直接入库
     const handleDirectImportSingle = async () => {
         if (!singlePackage || !onDirectImportPackage) return;
+        if (!selectedIndices.has(0)) {
+            toast.warning("当前题目处于未勾选状态，请先勾选录入！");
+            return;
+        }
         setIsSavingDirect(true);
         try {
             await onDirectImportPackage(singlePackage);
@@ -79,20 +165,27 @@ export function TextInputZone({
         }
     };
 
+    // 批量录入选中的题目
     const handleDirectImportBatch = async () => {
-        if (!parsedPackages || parsedPackages.length === 0) return;
+        if (!packages || packages.length === 0) return;
+        const selectedPackages = packages.filter((_, idx) => selectedIndices.has(idx));
+        if (selectedPackages.length === 0) {
+            toast.warning(t.packageImport?.selectAtLeastOne || "请至少勾选 1 道题目进行录入");
+            return;
+        }
+
         setIsSavingDirect(true);
         try {
             if (onDirectImportPackages) {
-                await onDirectImportPackages(parsedPackages);
+                await onDirectImportPackages(selectedPackages);
             } else if (onDirectImportPackage) {
                 // 回退到逐题保存
-                setSavingProgress({ current: 0, total: parsedPackages.length });
-                for (let i = 0; i < parsedPackages.length; i++) {
-                    setSavingProgress({ current: i + 1, total: parsedPackages.length });
-                    await onDirectImportPackage(parsedPackages[i]);
+                setSavingProgress({ current: 0, total: selectedPackages.length });
+                for (let i = 0; i < selectedPackages.length; i++) {
+                    setSavingProgress({ current: i + 1, total: selectedPackages.length });
+                    await onDirectImportPackage(selectedPackages[i]);
                 }
-                toast.success(`成功一键录入 ${parsedPackages.length} 道题目！`);
+                toast.success(`成功一键录入 ${selectedPackages.length} 道题目！`);
             }
             setQuestionText("");
         } finally {
@@ -109,12 +202,12 @@ export function TextInputZone({
 
     const handleSubmit = async () => {
         if (!questionText.trim()) return;
-        // 如果输入的内容是多题或单题结构化题包，优先走直接导入
+        // 如果输入的内容是多题或单题结构化题包，优先走直接录入
         if (isMultiPackage) {
             await handleDirectImportBatch();
             return;
         }
-        if (singlePackage && onDirectImportPackage) {
+        if (isSinglePackage && onDirectImportPackage) {
             await handleDirectImportSingle();
             return;
         }
@@ -156,11 +249,11 @@ export function TextInputZone({
                 <div className="space-y-2">
                     <Label htmlFor="question-text" className="flex items-center justify-between">
                         <span>{t.editor?.question || "题目内容或结构化数据包"}</span>
-                        {parsedPackages && parsedPackages.length > 0 && (
+                        {packages && packages.length > 0 && (
                             <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 {isMultiPackage
-                                    ? `识别为多题数据包（共 ${parsedPackages.length} 题，免 API）`
+                                    ? `识别为多题数据包（共 ${packages.length} 题，免 API）`
                                     : "识别为完整单题题包（免 API）"}
                             </span>
                         )}
@@ -178,206 +271,36 @@ export function TextInputZone({
                     />
                 </div>
 
-                {/* 多题结构化题包检测面板 */}
-                {isMultiPackage && parsedPackages ? (
-                    <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold text-sm">
-                                <Layers className="h-4 w-4" />
-                                成功解析多题数据包（共 {parsedPackages.length} 题，免 API 批量录入）
-                            </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setQuestionText("")}
-                                className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                            >
-                                清空
-                            </Button>
-                        </div>
-
-                        {/* 题目概览列表 */}
-                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                            {(showAllItems ? parsedPackages : parsedPackages.slice(0, 3)).map((pkg, idx) => (
-                                <div
-                                    key={idx}
-                                    className="rounded-lg bg-background/80 p-2.5 border text-xs space-y-1.5 shadow-sm"
-                                >
-                                    <div className="flex items-center justify-between">
-                                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                                            第 {idx + 1} 题
-                                        </span>
-                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                            <span>{pkg.gradeSemester || "七年级"}</span>
-                                            <span>•</span>
-                                            <span>
-                                                {pkg.paperLevel === "b"
-                                                    ? "B卷"
-                                                    : pkg.paperLevel === "other"
-                                                    ? "拓展"
-                                                    : "A卷"}
-                                            </span>
-                                            {pkg.difficultyStars && (
-                                                <span className="text-amber-500">
-                                                    {"⭐".repeat(pkg.difficultyStars)}
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <div className="line-clamp-2 text-foreground font-mono">
-                                        {pkg.questionText}
-                                    </div>
-                                    {pkg.knowledgePoints.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 pt-0.5">
-                                            {pkg.knowledgePoints.map((tag, tagIdx) => (
-                                                <Badge
-                                                    key={tagIdx}
-                                                    variant="secondary"
-                                                    className="text-[10px] px-1.5 py-0"
-                                                >
-                                                    {tag}
-                                                </Badge>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-
-                        {parsedPackages.length > 3 && (
-                            <div className="text-center pt-1">
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setShowAllItems(!showAllItems)}
-                                    className="h-6 text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mx-auto"
-                                >
-                                    <ListCollapse className="h-3 w-3" />
-                                    {showAllItems
-                                        ? "收起部分题目"
-                                        : `展开查看全部 ${parsedPackages.length} 道题目`}
-                                </Button>
-                            </div>
-                        )}
-
-                        {/* 批量操作按钮 */}
-                        <div className="pt-2">
-                            <Button
-                                onClick={handleDirectImportBatch}
-                                disabled={isSavingDirect}
-                                className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-white hover:from-emerald-700 hover:to-teal-700 shadow-md"
-                                size="lg"
-                            >
-                                {isSavingDirect ? (
-                                    <>
-                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        {savingProgress
-                                            ? `正在批量录入题库 (${savingProgress.current}/${savingProgress.total})...`
-                                            : "正在批量录入题库..."}
-                                    </>
-                                ) : (
-                                    <>
-                                        <ArrowRight className="mr-2 h-4 w-4" />
-                                        🚀 一键全部录入题库（共 {parsedPackages.length} 道题）
-                                    </>
-                                )}
-                            </Button>
-                        </div>
-                    </div>
-                ) : singlePackage ? (
-                    // 单题结构化题包面板
-                    <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold text-sm">
-                                <Sparkles className="h-4 w-4" />
-                                成功解析单题数据包（无需调用 AI API）
-                            </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setQuestionText("")}
-                                className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                            >
-                                清空
-                            </Button>
-                        </div>
-
-                        {/* 数据摘要 */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                            <div className="rounded-lg bg-background/60 p-2 border">
-                                <span className="text-muted-foreground block mb-0.5">年级学期</span>
-                                <span className="font-semibold text-foreground">
-                                    {singlePackage.gradeSemester || "未指定"}
-                                </span>
-                            </div>
-                            <div className="rounded-lg bg-background/60 p-2 border">
-                                <span className="text-muted-foreground block mb-0.5">卷别定位</span>
-                                <span className="font-semibold text-foreground">
-                                    {singlePackage.paperLevel === "b"
-                                        ? "B卷 (拔高/压轴)"
-                                        : singlePackage.paperLevel === "other"
-                                        ? "其他 (拓展/竞赛)"
-                                        : "A卷 (基础/中考)"}
-                                </span>
-                            </div>
-                            <div className="rounded-lg bg-background/60 p-2 border">
-                                <span className="text-muted-foreground block mb-0.5">难度星级</span>
-                                <span className="font-semibold text-amber-500">
-                                    {singlePackage.difficultyStars
-                                        ? "⭐".repeat(singlePackage.difficultyStars)
-                                        : "未指定"}
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* 标签列表 */}
-                        {singlePackage.knowledgePoints.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1">
-                                {singlePackage.knowledgePoints.map((tag, idx) => (
-                                    <Badge key={idx} variant="secondary" className="text-xs px-2 py-0.5">
-                                        {tag}
-                                    </Badge>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* 操作按钮组 */}
-                        <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                            <Button
-                                onClick={handleDirectImportSingle}
-                                disabled={isSavingDirect}
-                                className="flex-1 bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-white hover:from-emerald-700 hover:to-teal-700 shadow-md"
-                                size="lg"
-                            >
-                                {isSavingDirect ? (
-                                    <>
-                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        正在录入题库...
-                                    </>
-                                ) : (
-                                    <>
-                                        <ArrowRight className="mr-2 h-4 w-4" />
-                                        直接一键录入题库（免 API）
-                                    </>
-                                )}
-                            </Button>
-
-                            {onReviewPackage && (
-                                <Button
-                                    onClick={() => handleReview(singlePackage)}
-                                    variant="outline"
-                                    disabled={isSavingDirect}
-                                    size="lg"
-                                    className="border-emerald-500/50 hover:bg-emerald-500/10"
-                                >
-                                    <Edit3 className="mr-2 h-4 w-4" />
-                                    载入编辑器校对
-                                </Button>
-                            )}
-                        </div>
-                    </div>
+                {/* 多题结构化题包面板 */}
+                {isMultiPackage && packages ? (
+                    <PackageBatchPanel
+                        packages={packages}
+                        selectedIndices={selectedIndices}
+                        onToggleSelect={handleToggleSelect}
+                        onSelectAll={handleSelectAll}
+                        onInvertSelection={handleInvertSelection}
+                        onDeselectAll={handleDeselectAll}
+                        onClickPreview={(idx) => setPreviewIndex(idx)}
+                        onRemovePackage={handleRemovePackage}
+                        onClear={() => setQuestionText("")}
+                        onDirectImportBatch={handleDirectImportBatch}
+                        isSavingDirect={isSavingDirect}
+                        savingProgress={savingProgress}
+                    />
+                ) : isSinglePackage && singlePackage ? (
+                    /* 单题结构化题包面板 */
+                    <PackageSinglePanel
+                        pkg={singlePackage}
+                        isSelected={selectedIndices.has(0)}
+                        onToggleSelect={() => handleToggleSelect(0)}
+                        onClickPreview={() => setPreviewIndex(0)}
+                        onClear={() => setQuestionText("")}
+                        onDirectImportSingle={handleDirectImportSingle}
+                        onReviewPackage={handleReview}
+                        isSavingDirect={isSavingDirect}
+                    />
                 ) : (
-                    // 普通题干提交按钮
+                    /* 普通题干提交按钮 */
                     <>
                         {defaultNotebookName && (
                             <p className="text-xs text-muted-foreground">
@@ -404,6 +327,22 @@ export function TextInputZone({
                             )}
                         </Button>
                     </>
+                )}
+
+                {/* 题目预览与编辑弹窗 */}
+                {previewIndex !== null && packages && packages[previewIndex] && (
+                    <QuestionPackagePreviewDialog
+                        key={previewIndex}
+                        isOpen={previewIndex !== null}
+                        onClose={() => setPreviewIndex(null)}
+                        packageData={packages[previewIndex]}
+                        currentIndex={previewIndex}
+                        totalCount={packages.length}
+                        onSave={handleSavePackage}
+                        onNavigate={(newIdx) => setPreviewIndex(newIdx)}
+                        isSelected={selectedIndices.has(previewIndex)}
+                        onToggleSelect={handleToggleSelect}
+                    />
                 )}
 
                 {/* 外部 Agent 使用说明折叠区 */}
@@ -438,7 +377,7 @@ export function TextInputZone({
                                     复制 AI 回复的内容，直接粘贴到本输入框中。
                                 </li>
                                 <li>
-                                    系统将自动识别出全部题目并列出卡片，点击<strong>「🚀 一键全部录入题库」</strong>即可瞬间全部入库，自动匹配教材章节树与知识点！
+                                    系统将自动识别出全部题目并列出卡片，点击任意题目可<strong>预览入库效果并进行编辑</strong>，支持<strong>反选/勾选</strong>指定题目后一键批量入库！
                                 </li>
                             </ol>
                         </div>

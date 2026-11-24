@@ -14,9 +14,11 @@ import { ProgressFeedback } from "@/components/ui/progress-feedback";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
+import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { usePageTitle } from "@/lib/page-title";
 import { useQuestionImport } from "@/lib/use-question-import";
+import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 import type { Notebook } from "@/types/api";
 
 export default function AddErrorPage() {
@@ -46,6 +48,93 @@ export default function AddErrorPage() {
                 router.push("/notebooks");
             });
     }, [notebookId, router]);
+
+    const handleDirectImportPackage = async (pkg: ParsedQuestionPackage): Promise<void> => {
+        if (!notebook) return;
+        flow.setAnalysisStep('saving');
+        await flow.saveQuestion({
+            questionText: pkg.questionText,
+            questionType: pkg.questionType || "solution",
+            answerText: pkg.answerText,
+            analysis: pkg.analysis,
+            wrongAnswerText: null,
+            mistakeAnalysis: null,
+            mistakeStatus: "unknown",
+            knowledgePoints: pkg.knowledgePoints,
+            gradeSemester: pkg.gradeSemester,
+            paperLevel: pkg.paperLevel,
+            difficultyStars: pkg.difficultyStars,
+            subjectId: notebookId,
+            subjectName: notebook.name,
+            originalImageUrl: "",
+            hasFigure: pkg.hasFigure,
+            figureSvg: pkg.figureSvg,
+            options: pkg.options,
+        });
+        flow.setAnalysisStep('idle');
+    };
+
+    const handleDirectImportPackages = async (pkgs: ParsedQuestionPackage[]): Promise<void> => {
+        if (!notebook) return;
+        flow.setAnalysisStep('saving');
+        let successCount = 0;
+        for (const pkg of pkgs) {
+            try {
+                const res = await apiClient.post<{ id: string }>("/api/error-items", {
+                    questionText: pkg.questionText,
+                    questionType: pkg.questionType || "solution",
+                    answerText: pkg.answerText,
+                    analysis: pkg.analysis,
+                    wrongAnswerText: null,
+                    mistakeAnalysis: null,
+                    mistakeStatus: "unknown",
+                    knowledgePoints: pkg.knowledgePoints,
+                    gradeSemester: pkg.gradeSemester,
+                    paperLevel: pkg.paperLevel,
+                    difficultyStars: pkg.difficultyStars,
+                    subjectId: notebookId,
+                    subjectName: notebook.name,
+                    originalImageUrl: "",
+                    hasFigure: pkg.hasFigure,
+                    figureSvg: pkg.figureSvg,
+                    options: pkg.options,
+                });
+                if (res?.id) {
+                    successCount++;
+                }
+            } catch (err) {
+                frontendLogger.error('[AddErrorItem]', 'Failed to import package item', { error: err });
+            }
+        }
+        flow.setAnalysisStep('idle');
+        if (successCount > 0) {
+            toast.success(`成功一键录入 ${successCount} 道题目到 ${notebook.name}！`);
+        } else {
+            toast.error("题目批量录入失败，请重试");
+        }
+    };
+
+    const handleReviewPackage = (pkg: ParsedQuestionPackage): void => {
+        flow.loadParsedData({
+            questionText: pkg.questionText,
+            questionType: pkg.questionType || "solution",
+            answerText: pkg.answerText,
+            analysis: pkg.analysis,
+            wrongAnswerText: "",
+            mistakeAnalysis: "",
+            mistakeStatus: "unknown",
+            knowledgePoints: pkg.knowledgePoints,
+            gradeSemester: pkg.gradeSemester,
+            paperLevel: pkg.paperLevel,
+            difficultyStars: pkg.difficultyStars ?? null,
+            subject: (pkg.subject || notebook?.name || "数学") as "数学",
+            requiresImage: false,
+            subjectId: notebookId,
+            hasFigure: pkg.hasFigure,
+            figureSvg: pkg.figureSvg,
+            options: pkg.options ?? undefined,
+        });
+    };
 
     if (!notebook) {
         return (
@@ -93,6 +182,9 @@ export default function AddErrorPage() {
                         ) : (
                             <TextInputZone
                                 onSubmit={flow.submitText}
+                                onDirectImportPackage={handleDirectImportPackage}
+                                onDirectImportPackages={handleDirectImportPackages}
+                                onReviewPackage={handleReviewPackage}
                                 isAnalyzing={flow.isBusy}
                                 defaultNotebookName={notebook.name}
                             />

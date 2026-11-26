@@ -46,7 +46,54 @@ ${bodyHtml}
 `;
 }
 
+/** 试卷中可按题型分组的最小题目字段 */
+export interface GroupableExamQuestion {
+    questionType?: string | null;
+}
+
+/** 按题型分组后的结果 */
+export interface ExamQuestionGroup<T extends GroupableExamQuestion> {
+    title: string | null;
+    questions: T[];
+}
+
+const QUESTION_TYPE_ORDERS: Record<string, { label: string; order: number }> = {
+    choice: { label: "单项选择题", order: 1 },
+    fill_in: { label: "填空题", order: 2 },
+    solution: { label: "解答题", order: 3 },
+};
+
+const CHINESE_SECTION_NUMS = ["一", "二", "三", "四", "五"];
+
+/** 按选择 / 填空 / 解答题型对试卷题目分组；若均无已知题型则归为单组 */
+export function groupExamQuestionsByType<T extends GroupableExamQuestion>(
+    questions: T[],
+): ExamQuestionGroup<T>[] {
+    const hasTypes = questions.some((q) => q.questionType && QUESTION_TYPE_ORDERS[q.questionType]);
+    if (!hasTypes) {
+        return [{ title: null, questions }];
+    }
+    const groups: Record<string, T[]> = {};
+    for (const q of questions) {
+        const key = q.questionType || "solution";
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(q);
+    }
+    return Object.entries(groups)
+        .sort(([a], [b]) => (QUESTION_TYPE_ORDERS[a]?.order || 99) - (QUESTION_TYPE_ORDERS[b]?.order || 99))
+        .map(([key, list], idx) => {
+            const numPrefix = CHINESE_SECTION_NUMS[idx] || String(idx + 1);
+            const typeName = QUESTION_TYPE_ORDERS[key]?.label ?? "题目";
+            return {
+                title: `${numPrefix}、${typeName}（共 ${list.length} 题）`,
+                questions: list,
+            };
+        });
+}
+
 /** 生成下载用的文件名，去掉文件系统不允许的字符 */
-export function examFileName(title: string): string {
-    return `${title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80) || 'exam'}.html`;
+export function examFileName(title: string, extension: string = 'html'): string {
+    const base = title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80) || 'exam';
+    const ext = extension.replace(/^\.+/, '') || 'html';
+    return `${base}.${ext}`;
 }

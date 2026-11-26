@@ -22,7 +22,7 @@ Mathlib v1.0.0 的组卷流程完全在本地运行，**直接从题库抽取原
 
 | 出口 | 支持选项 |
 | --- | --- |
-| 试卷打印预览（`/exams/[id]/print`） | 勾选是否「包含答案页」、「下载 HTML」或点击「打印」（可在系统打印对话框中选择“另存为 PDF”） |
+| 试卷打印预览（`/exams/[id]/print`） | 勾选是否「包含答案页」、「下载 Word」（`.docx`，保留可编辑数学公式与高清配图）、「下载 HTML」或点击「打印」（可在系统打印对话框中选择“另存为 PDF”） |
 | 题库打印预览（`/print-preview`） | 自由勾选题目、切换题干/答案/解析/知识点、调节图片比例后打印或保存 PDF |
 
 ![试卷打印预览](https://raw.githubusercontent.com/Magic-Turtlecn/Mathlib/main/doc/screenshots/exam-print.png)

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { Download, Printer } from "lucide-react";
+import { Download, FileText, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BackButton } from "@/components/ui/back-button";
@@ -12,7 +12,11 @@ import { QuestionOptions } from "@/components/question-options";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { apiClient } from "@/lib/api-client";
-import { EXAM_PRINT_CSS, buildExamHtmlDocument, examFileName } from "@/lib/exam-print";
+import { EXAM_PRINT_CSS, buildExamHtmlDocument, examFileName, groupExamQuestionsByType } from "@/lib/exam-print";
+import { buildExamWordBlob } from "@/lib/exam-word";
+import { toast } from "@/lib/feedback";
+import { getErrorMessage } from "@/lib/error-message";
+import { frontendLogger } from "@/lib/frontend-logger";
 import type { ExamPaperDetail } from "@/types/api";
 
 export default function ExamPrintPage() {
@@ -21,6 +25,7 @@ export default function ExamPrintPage() {
     const [paper, setPaper] = useState<ExamPaperDetail | null>(null);
     usePageTitle(t.exam.title, paper?.title, t.pageTitle.examPrint);
     const [includeAnswers, setIncludeAnswers] = useState(true);
+    const [exportingWord, setExportingWord] = useState(false);
     const sheetRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -34,45 +39,52 @@ export default function ExamPrintPage() {
         [paper]
     );
 
-    const groupedSections = useMemo(() => {
-        const typeOrders: Record<string, { label: string; order: number }> = {
-            choice: { label: "一、单项选择题", order: 1 },
-            fill_in: { label: "二、填空题", order: 2 },
-            solution: { label: "三、解答题", order: 3 },
-        };
-        const hasTypes = questions.some((q) => q.questionType && typeOrders[q.questionType]);
-        if (!hasTypes) {
-            return [{ title: null, questions }];
-        }
-        const groups: Record<string, typeof questions> = {};
-        for (const q of questions) {
-            const key = q.questionType || "solution";
-            if (!groups[key]) groups[key] = [];
-            groups[key].push(q);
-        }
-        return Object.entries(groups)
-            .sort(([a], [b]) => (typeOrders[a]?.order || 99) - (typeOrders[b]?.order || 99))
-            .map(([key, list], idx) => {
-                const chineseNums = ["一", "二", "三", "四", "五"];
-                const defaultLabel = `${chineseNums[idx] || (idx + 1)}、${typeOrders[key]?.label ? typeOrders[key].label.slice(2) : "题目"}`;
-                return {
-                    title: `${defaultLabel}（共 ${list.length} 题）`,
-                    questions: list,
-                };
-            });
-    }, [questions]);
+    const groupedSections = useMemo(
+        () => groupExamQuestionsByType(questions),
+        [questions]
+    );
 
     if (!paper) return <div className="p-8 text-center">{t.common.loading}</div>;
+
+    const triggerDownload = (blob: Blob, fileName: string) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
 
     const downloadHtml = () => {
         if (!sheetRef.current) return;
         const html = buildExamHtmlDocument(paper.title, sheetRef.current.outerHTML, language === "en" ? "en" : "zh-CN");
-        const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = examFileName(paper.title);
-        link.click();
-        URL.revokeObjectURL(url);
+        triggerDownload(new Blob([html], { type: "text/html;charset=utf-8" }), examFileName(paper.title));
+    };
+
+    const downloadWord = async () => {
+        if (exportingWord) return;
+        setExportingWord(true);
+        try {
+            const blob = await buildExamWordBlob(paper, {
+                includeAnswers,
+                language: language === "en" ? "en" : "zh",
+                labels: {
+                    nameLine: t.exam.nameLine,
+                    dateLine: t.exam.dateLine,
+                    scoreLine: t.exam.scoreLine,
+                    sourceLabel: t.exam.sourceLabel,
+                    answerKey: t.exam.answerKey,
+                    answerLabel: t.exam.answerLabel,
+                    analysisLabel: t.exam.analysisLabel,
+                },
+            });
+            triggerDownload(blob, examFileName(paper.title, "docx"));
+        } catch (err) {
+            frontendLogger.error("[ExamPrint]", "Exam word export failed", { error: getErrorMessage(err) });
+            toast.error(getErrorMessage(err) || t.exam.downloadWordFailed);
+        } finally {
+            setExportingWord(false);
+        }
     };
 
     return (
@@ -86,7 +98,11 @@ export default function ExamPrintPage() {
                         <Checkbox checked={includeAnswers} onCheckedChange={(value) => setIncludeAnswers(value === true)} />
                         {t.exam.includeAnswers}
                     </label>
-                    <div className="flex gap-2 sm:ml-auto">
+                    <div className="flex flex-wrap gap-2 sm:ml-auto">
+                        <Button variant="outline" size="sm" onClick={downloadWord} disabled={exportingWord}>
+                            {exportingWord ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}
+                            {exportingWord ? t.exam.downloadingWord : t.exam.downloadWord}
+                        </Button>
                         <Button variant="outline" size="sm" onClick={downloadHtml}>
                             <Download className="mr-2 h-4 w-4" />
                             {t.exam.downloadHtml}

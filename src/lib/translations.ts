@@ -480,6 +480,7 @@ export const translations = {
                 github: "GitHub Repository",
                 desc: "Mathlib - AI-powered math question and knowledge base system",
                 releaseNotes: "Release Notes",
+                localChangelog: "What's New",
                 feedback: "Feedback",
                 copyright: "© 2026 margrop · Based on wttwins/wrong-notebook · MIT License",
                 androidServer: "Server",
@@ -1179,6 +1180,13 @@ export const translations = {
             levelB: "B Paper (Advanced)",
             levelOther: "Other (Extension)",
         },
+        changelog: {
+            title: "What's New",
+            subtitle: "Here is what changed in this version:",
+            empty: "No release notes are available for this version.",
+            history: "Previous versions",
+            confirm: "Got it",
+        },
     },
     zh: {
         pageTitle: {
@@ -1659,6 +1667,7 @@ export const translations = {
                 github: "GitHub 仓库",
                 desc: "Mathlib - 基于AI的初中数学题库与知识库系统",
                 releaseNotes: "发行说明",
+                localChangelog: "更新日志",
                 feedback: "问题反馈",
                 copyright: "© 2026 margrop · 基于 wttwins/wrong-notebook 扩展 · MIT 许可证",
                 androidServer: "服务器",
@@ -2356,6 +2365,13 @@ export const translations = {
             levelA: "A卷 (基础/中考)",
             levelB: "B卷 (拔高/压轴)",
             levelOther: "其他 (拓展/竞赛)",
+        },
+        changelog: {
+            title: "版本更新说明",
+            subtitle: "欢迎使用新版本，本次更新主要包含以下改进：",
+            empty: "当前版本暂无详细更新日志。",
+            history: "历史版本更新",
+            confirm: "我知道了",
         },
     }
 };

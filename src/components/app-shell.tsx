@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { BookOpen, FileText, LogOut, PlusCircle, Shield, Tags } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { ChangelogDialog } from "@/components/changelog-dialog";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -121,6 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </header>
 
             <div className="pb-20 md:pb-0">{children}</div>
+            <ChangelogDialog />
 
             <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t bg-card/90 backdrop-blur-md md:hidden print:hidden">
                 <div className="grid h-16 grid-cols-4">

@@ -55,6 +55,67 @@ function log(message) {
     console.log(`\n[package] ${message}`);
 }
 
+/** 从提交主题构建与 scripts/release-notes.sh 一致的发版说明 Markdown，供软件内首次启动弹窗读取 */
+function buildFallbackReleaseNote(targetVersion) {
+    const cleanVer = String(targetVersion || '').replace(/^v/i, '');
+    const isPrerelease = cleanVer.includes('-');
+    const describeArgs = ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'];
+    if (!isPrerelease) describeArgs.push('--exclude', 'v*-*');
+    describeArgs.push('HEAD^');
+
+    let range = 'HEAD';
+    const prevProbe = spawnSync('git', describeArgs, { cwd: ROOT, encoding: 'utf8' });
+    const prevTag = prevProbe.status === 0 ? prevProbe.stdout.trim() : '';
+    if (prevTag) {
+        range = `${prevTag}..HEAD`;
+    }
+
+    const logProbe = spawnSync('git', ['log', range, '--pretty=format:%s', '--no-merges'], { cwd: ROOT, encoding: 'utf8' });
+    if (logProbe.status !== 0 || !logProbe.stdout.trim()) return null;
+
+    const lines = logProbe.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const feats = [];
+    const fixes = [];
+    const others = [];
+    for (const line of lines) {
+        if (/^[Mm]erge |bump version|\[skip ci\]/i.test(line)) continue;
+        const featMatch = line.match(/^feat(?:\([^)]*\))?:\s*(.+)$/i);
+        if (featMatch) { feats.push(featMatch[1]); continue; }
+        const fixMatch = line.match(/^fix(?:\([^)]*\))?:\s*(.+)$/i);
+        if (fixMatch) { fixes.push(fixMatch[1]); continue; }
+        if (!/^(chore|ci|docs|style|refactor|perf|test|build)[:(]/i.test(line)) {
+            others.push(line);
+        }
+    }
+
+    const blocks = [];
+    if (feats.length) blocks.push(`### ✨ 新功能\n${feats.map((s) => `- ${s}`).join('\n')}`);
+    if (fixes.length) blocks.push(`### 🛠 修复\n${fixes.map((s) => `- ${s}`).join('\n')}`);
+    if (others.length) blocks.push(`### 📦 其他变更\n${others.map((s) => `- ${s}`).join('\n')}`);
+    const markdown = blocks.length > 0 ? blocks.join('\n\n') : '### 📦 更新说明\n- 常规优化与问题修复';
+    return {
+        version: cleanVer,
+        date: new Date().toISOString().slice(0, 10),
+        markdown,
+    };
+}
+
+/** 打包时携带 CHANGELOG.md，并为未写入正式日志的构建版本（如预发布版）生成兜底 release-notes.json */
+function copyPackagedChangelog(targetVersion) {
+    const srcChangelog = path.join(ROOT, 'CHANGELOG.md');
+    if (fs.existsSync(srcChangelog)) {
+        fs.copyFileSync(srcChangelog, path.join(BUNDLE, 'CHANGELOG.md'));
+    }
+    try {
+        const note = buildFallbackReleaseNote(targetVersion);
+        if (note) {
+            writeJson(path.join(BUNDLE, 'release-notes.json'), note);
+        }
+    } catch {
+        // 无 Git 环境时仅依靠 CHANGELOG.md
+    }
+}
+
 function run(cmd, args, options = {}) {
     const result = spawnSync(cmd, args, {
         cwd: ROOT,
@@ -225,6 +286,7 @@ function buildBundle() {
     fs.copyFileSync(path.join(PACKAGING, 'runtime', 'launcher.js'), path.join(BUNDLE, 'launcher.js'));
     // MIT 许可证要求随软件分发许可证文本，npm、桌面版和飞牛OS 安装包都基于此目录
     fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(BUNDLE, 'LICENSE'));
+    copyPackagedChangelog(version);
 
     const pkg = readJson(path.join(BUNDLE, 'package.json'));
     writeJson(path.join(BUNDLE, 'package.json'), {

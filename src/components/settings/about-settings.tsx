@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink, Github, Info, MessageSquareText, ScrollText } from "lucide-react";
+import { ExternalLink, Github, History, Info, MessageSquareText, ScrollText } from "lucide-react";
+import { CHANGELOG_OPEN_EVENT } from "@/components/changelog-dialog";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PROJECT_REPO_URL } from "@/lib/constants/project";
@@ -39,6 +40,15 @@ export function AboutSettings() {
             </div>
 
             <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-4 w-full sm:w-auto px-4 sm:px-0">
+                <Button
+                    type="button"
+                    variant="outline"
+                    className="gap-2 w-full sm:w-auto"
+                    onClick={() => window.dispatchEvent(new CustomEvent(CHANGELOG_OPEN_EVENT))}
+                >
+                    <History className="h-4 w-4" />
+                    {t.settings?.about?.localChangelog || "更新日志"}
+                </Button>
                 {links.map(({ href, icon: Icon, label }) => (
                     <Button key={href} variant="outline" asChild className="gap-2 w-full sm:w-auto">
                         <a href={href} target="_blank" rel="noopener noreferrer">

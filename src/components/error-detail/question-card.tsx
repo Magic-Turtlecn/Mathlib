@@ -6,7 +6,7 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
 import { RegenerateFigureButton } from "@/components/regenerate-figure-button";
-import { ReplaceQuestionImageButton } from "@/components/replace-question-image-button";
+import { RemoveQuestionImageButton, ReplaceQuestionImageButton } from "@/components/replace-question-image-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { EditButton, SaveCancelButtons, SectionHeader } from "./edit-controls";
@@ -67,7 +67,15 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                                 hasImage={!!item.originalImageUrl}
                                 onDone={(originalImageUrl) => { onUpdate({ originalImageUrl }); setShowImage(true); }}
                             />
-                            {item.originalImageUrl && <RegenerateFigureButton errorItemId={item.id} onDone={onUpdate} />}
+                            {item.originalImageUrl && (
+                                <>
+                                    <RemoveQuestionImageButton
+                                        errorItemId={item.id}
+                                        onDone={() => { onUpdate({ originalImageUrl: "" }); setShowImage(false); }}
+                                    />
+                                    <RegenerateFigureButton errorItemId={item.id} onDone={onUpdate} />
+                                </>
+                            )}
                         </>}
                     />
                 </div>

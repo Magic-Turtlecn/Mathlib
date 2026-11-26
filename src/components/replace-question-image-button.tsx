@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Loader2 } from "lucide-react";
+import { ImageOff, ImagePlus, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ImageCropper } from "@/components/image-cropper";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -88,5 +88,46 @@ export function ReplaceQuestionImageButton({ errorItemId, hasImage, onDone }: Re
                 {uploading ? t.replaceImage.uploading : hasImage ? t.replaceImage.replace : t.replaceImage.add}
             </Button>
         </>
+    );
+}
+
+interface RemoveQuestionImageButtonProps {
+    errorItemId: string;
+    onDone: () => void;
+}
+
+/**
+ * 移除题目详情中的原题图片（保留题干、解答与已生成的 SVG 配图）
+ */
+export function RemoveQuestionImageButton({ errorItemId, onDone }: RemoveQuestionImageButtonProps) {
+    const { t } = useLanguage();
+    const [removing, setRemoving] = useState(false);
+
+    const handleRemove = async () => {
+        if (!(await confirmDialog(t.replaceImage.removeConfirm, { destructive: true }))) return;
+        setRemoving(true);
+        try {
+            await apiClient.delete<{ originalImageUrl: string }>(`/api/error-items/${errorItemId}/image`);
+            onDone();
+            toast.success(t.replaceImage.removeDone);
+        } catch (error) {
+            frontendLogger.error('[RemoveImage]', 'Failed to remove original image', { error });
+            toast.error(t.replaceImage.removeFailed);
+        } finally {
+            setRemoving(false);
+        }
+    };
+
+    return (
+        <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRemove}
+            disabled={removing}
+            className="flex items-center gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+        >
+            {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageOff className="h-4 w-4" />}
+            {removing ? t.replaceImage.removing : t.replaceImage.remove}
+        </Button>
     );
 }

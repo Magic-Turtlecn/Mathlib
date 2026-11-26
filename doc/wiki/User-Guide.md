@@ -35,7 +35,7 @@
 | 知识点标签 | 匹配初中数学（七至九年级）标准知识树，支持手动增删或 AI 重新识别 |
 | 参考答案与解析 | 支持 Markdown + KaTeX 公式在线编辑、AI 一键「修复 LaTeX」及「重新生成完整解答」 |
 | 个人笔记 | 记录额外提示、解题技巧或补充说明 |
-| 原题图片 | 可查看、替换、补充或移除原图；有原图时支持调用 AI 重新生成 SVG 配图 |
+| 原题图片 | 可查看、替换、补充或**移除原题图片**；有原图时支持调用 AI 重新生成 SVG 配图；已有 SVG 配图亦支持在详情页、校对页与手动输入预览弹窗中一键**移除配图** |
 
 ![题目详情与排版](https://raw.githubusercontent.com/Magic-Turtlecn/Mathlib/main/doc/screenshots/question-detail.png)
 

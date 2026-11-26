@@ -11,6 +11,7 @@ import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { sanitizeSvgAnimation } from "@/lib/svg-animation";
 import { normalizeQuestionType } from "@/lib/question-type";
 import { sanitizeOptions } from "@/lib/ai/schema";
+import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
 
 const logger = createLogger('api:error-items:id');
 
@@ -82,7 +83,7 @@ export async function PUT(
         }
 
         const body = await req.json();
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation, options } = body;
+        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation, options, hasFigure, figureSvg } = body;
         // 难度星级：1~5 的整数，null 表示清除
         if (difficultyStars !== undefined && difficultyStars !== null
             && !(Number.isInteger(difficultyStars) && difficultyStars >= 1 && difficultyStars <= 5)) {
@@ -140,6 +141,26 @@ export async function PUT(
         }
         if (questionType !== undefined && (questionType === null || ['choice', 'fill_in', 'solution'].includes(questionType))) {
             updateData.questionType = questionType;
+        }
+        if (figureSvg !== undefined) {
+            if (figureSvg === null || (typeof figureSvg === 'string' && !figureSvg.trim())) {
+                updateData.figureSvg = null;
+                updateData.hasFigure = false;
+            } else if (typeof figureSvg === 'string') {
+                if (figureSvg.length > MAX_FIGURE_SVG_LENGTH) {
+                    return badRequest("Figure SVG exceeds maximum length");
+                }
+                const sanitized = sanitizeFigureSvg(figureSvg);
+                if (!sanitized) {
+                    return badRequest("Invalid figure SVG");
+                }
+                updateData.figureSvg = sanitized;
+                updateData.hasFigure = hasFigure !== undefined ? Boolean(hasFigure) : true;
+            } else {
+                return badRequest("Invalid figure SVG");
+            }
+        } else if (hasFigure !== undefined) {
+            updateData.hasFigure = Boolean(hasFigure);
         }
 
         // 处理 knowledgePoints (标签)

@@ -964,6 +964,11 @@ export const translations = {
             noFigure: "AI found no figure in this question",
             failed: "Failed to generate the figure",
             noImage: "No original image to draw the figure from",
+            remove: "Remove figure",
+            removing: "Removing…",
+            removeConfirm: "Remove the vector figure from this question? The question text and original image will be kept.",
+            removeDone: "Figure removed",
+            removeFailed: "Failed to remove figure",
         },
         svgAnimation: {
             title: "SVG Animated Explanation",
@@ -2150,6 +2155,11 @@ export const translations = {
             noFigure: "AI 判断本题没有配图",
             failed: "生成配图失败",
             noImage: "没有原题图片，无法生成配图",
+            remove: "移除配图",
+            removing: "移除中…",
+            removeConfirm: "确定移除本题的矢量配图吗？题目文字与原题图片都会保留。",
+            removeDone: "已移除配图",
+            removeFailed: "移除配图失败",
         },
         svgAnimation: {
             title: "SVG 动画讲解",

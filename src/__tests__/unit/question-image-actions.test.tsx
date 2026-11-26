@@ -62,22 +62,26 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function renderCard(item: ErrorItemDetail, onUpdate = vi.fn()) {
+async function renderCard(
+    item: ErrorItemDetail,
+    onUpdate = vi.fn(),
+    saveFields = vi.fn(async () => undefined),
+) {
     await act(async () => root.render(
         <LanguageProvider>
             <QuestionCard
                 item={item}
-                saveFields={vi.fn(async () => undefined)}
+                saveFields={saveFields}
                 onUpdate={onUpdate}
                 reload={vi.fn(async () => undefined)}
                 onEnlarge={vi.fn()}
             />
         </LanguageProvider>,
     ));
-    return onUpdate;
+    return { onUpdate, saveFields };
 }
 
-describe('QuestionCard 原题图片移除操作', () => {
+describe('QuestionCard 原题图片与配图移除操作', () => {
     it('没有原题图片时不显示移除原题图片按钮', async () => {
         await renderCard({ ...baseItem, originalImageUrl: '' });
         const buttons = Array.from(container.querySelectorAll('button')).map((b) => b.textContent || '');
@@ -87,7 +91,7 @@ describe('QuestionCard 原题图片移除操作', () => {
 
     it('取消确认时不发起删除请求', async () => {
         vi.mocked(confirmDialog).mockResolvedValue(false);
-        const onUpdate = await renderCard(baseItem);
+        const { onUpdate } = await renderCard(baseItem);
 
         const removeBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('移除原题图片'));
         expect(removeBtn).toBeTruthy();
@@ -102,13 +106,29 @@ describe('QuestionCard 原题图片移除操作', () => {
     it('确认移除后调用 DELETE 接口并清空原题图片状态', async () => {
         vi.mocked(confirmDialog).mockResolvedValue(true);
         vi.mocked(apiClient.delete).mockResolvedValue({ originalImageUrl: '' });
-        const onUpdate = await renderCard(baseItem);
+        const { onUpdate } = await renderCard(baseItem);
 
         const removeBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('移除原题图片'));
         await act(async () => removeBtn!.click());
 
         expect(apiClient.delete).toHaveBeenCalledWith('/api/error-items/item-1/image');
         expect(onUpdate).toHaveBeenCalledWith({ originalImageUrl: '' });
+        expect(toast.success).toHaveBeenCalled();
+    });
+
+    it('手动录入含 SVG 配图但无原图时，支持一键移除配图', async () => {
+        vi.mocked(confirmDialog).mockResolvedValue(true);
+        const saveFields = vi.fn(async () => undefined);
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5"/></svg>';
+        await renderCard({ ...baseItem, originalImageUrl: '', hasFigure: true, figureSvg: svg }, vi.fn(), saveFields);
+
+        const removeFigureBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('移除配图'));
+        expect(removeFigureBtn).toBeTruthy();
+
+        await act(async () => removeFigureBtn!.click());
+
+        expect(confirmDialog).toHaveBeenCalledTimes(1);
+        expect(saveFields).toHaveBeenCalledWith({ figureSvg: null, hasFigure: false });
         expect(toast.success).toHaveBeenCalled();
     });
 });

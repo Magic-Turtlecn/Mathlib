@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Loader2, RefreshCw, Save } from "lucide-react";
+import { ImageOff, Loader2, RefreshCw, Save } from "lucide-react";
 import { MetaFields } from "@/components/correction-editor/meta-fields";
 import { PreviewPanel } from "@/components/correction-editor/preview-panel";
 import { MarkdownEditor } from "@/components/markdown-editor";
@@ -211,7 +211,23 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 </div>
 
                 {/* 右侧：预览区 */}
-                <PreviewPanel data={data} />
+                <PreviewPanel
+                    data={data}
+                    questionActions={data.figureSvg ? (
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => update({ figureSvg: null, hasFigure: false })}
+                                className="flex items-center gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            >
+                                <ImageOff className="h-4 w-4" />
+                                {t.figure?.remove || "移除配图"}
+                            </Button>
+                        </div>
+                    ) : undefined}
+                />
             </div>
         </div>
     );

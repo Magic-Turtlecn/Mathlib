@@ -91,6 +91,57 @@ export function ReplaceQuestionImageButton({ errorItemId, hasImage, onDone }: Re
     );
 }
 
+interface ConfirmRemoveButtonProps {
+    confirmMessage: string;
+    label: string;
+    busyLabel: string;
+    successMessage: string;
+    errorMessage: string;
+    logTag: string;
+    onAction: () => Promise<void>;
+}
+
+/** 带二次确认和防连点的破坏性移除按钮（供原题图片与矢量配图移除共用） */
+function ConfirmRemoveButton({
+    confirmMessage,
+    label,
+    busyLabel,
+    successMessage,
+    errorMessage,
+    logTag,
+    onAction,
+}: ConfirmRemoveButtonProps) {
+    const [removing, setRemoving] = useState(false);
+
+    const handleClick = async () => {
+        if (removing) return;
+        if (!(await confirmDialog(confirmMessage, { destructive: true }))) return;
+        setRemoving(true);
+        try {
+            await onAction();
+            toast.success(successMessage);
+        } catch (error) {
+            frontendLogger.error(logTag, "Failed to execute remove action", { error });
+            toast.error(errorMessage);
+        } finally {
+            setRemoving(false);
+        }
+    };
+
+    return (
+        <Button
+            variant="outline"
+            size="sm"
+            onClick={handleClick}
+            disabled={removing}
+            className="flex items-center gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+        >
+            {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageOff className="h-4 w-4" />}
+            {removing ? busyLabel : label}
+        </Button>
+    );
+}
+
 interface RemoveQuestionImageButtonProps {
     errorItemId: string;
     onDone: () => void;
@@ -101,33 +152,38 @@ interface RemoveQuestionImageButtonProps {
  */
 export function RemoveQuestionImageButton({ errorItemId, onDone }: RemoveQuestionImageButtonProps) {
     const { t } = useLanguage();
-    const [removing, setRemoving] = useState(false);
-
-    const handleRemove = async () => {
-        if (!(await confirmDialog(t.replaceImage.removeConfirm, { destructive: true }))) return;
-        setRemoving(true);
-        try {
-            await apiClient.delete<{ originalImageUrl: string }>(`/api/error-items/${errorItemId}/image`);
-            onDone();
-            toast.success(t.replaceImage.removeDone);
-        } catch (error) {
-            frontendLogger.error('[RemoveImage]', 'Failed to remove original image', { error });
-            toast.error(t.replaceImage.removeFailed);
-        } finally {
-            setRemoving(false);
-        }
-    };
 
     return (
-        <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRemove}
-            disabled={removing}
-            className="flex items-center gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
-        >
-            {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageOff className="h-4 w-4" />}
-            {removing ? t.replaceImage.removing : t.replaceImage.remove}
-        </Button>
+        <ConfirmRemoveButton
+            confirmMessage={t.replaceImage.removeConfirm}
+            label={t.replaceImage.remove}
+            busyLabel={t.replaceImage.removing}
+            successMessage={t.replaceImage.removeDone}
+            errorMessage={t.replaceImage.removeFailed}
+            logTag="[RemoveImage]"
+            onAction={async () => {
+                await apiClient.delete<{ originalImageUrl: string }>(`/api/error-items/${errorItemId}/image`);
+                onDone();
+            }}
+        />
+    );
+}
+
+/**
+ * 移除题目详情中的矢量配图 SVG（保留题干文字与原题图片）
+ */
+export function RemoveQuestionFigureButton({ onRemove }: { onRemove: () => Promise<void> }) {
+    const { t } = useLanguage();
+
+    return (
+        <ConfirmRemoveButton
+            confirmMessage={t.figure.removeConfirm}
+            label={t.figure.remove}
+            busyLabel={t.figure.removing}
+            successMessage={t.figure.removeDone}
+            errorMessage={t.figure.removeFailed}
+            logTag="[RemoveFigure]"
+            onAction={onRemove}
+        />
     );
 }

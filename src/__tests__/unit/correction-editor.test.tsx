@@ -90,4 +90,36 @@ describe('校对页的默认卷别与手工覆盖', () => {
         await clickButton(translations.zh.editor.reanswer);
         expect(paperSelect().value).toBe('other');
     });
+    it('右侧预览区正确渲染题干 SVG 配图与图形选项，并支持单独移除配图', async () => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="20"/></svg>';
+        await act(async () => root.render(
+            <LanguageProvider><CorrectionEditor
+                initialData={{
+                    questionText: '如图所示选择题',
+                    questionType: 'choice',
+                    answerText: 'A',
+                    analysis: '解析',
+                    subject: '数学',
+                    knowledgePoints: [],
+                    requiresImage: true,
+                    hasFigure: true,
+                    figureSvg: svg,
+                    options: [{ label: 'A', text: '选项甲', figureSvg: null }],
+                    wrongAnswerText: '',
+                    mistakeAnalysis: '',
+                    mistakeStatus: 'unknown',
+                }}
+                initialSubjectId="math"
+                imagePreview="data:image/png;base64,QUJD"
+                onSave={onSave}
+                onCancel={() => undefined}
+            /></LanguageProvider>,
+        ));
+
+        expect(container.querySelector('img[alt="题目配图"]')).not.toBeNull();
+        expect(container.textContent).toContain('选项甲');
+
+        await clickButton(translations.zh.figure.remove);
+        expect(container.querySelector('img[alt="题目配图"]')).toBeNull();
+    });
 });

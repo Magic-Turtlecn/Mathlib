@@ -35,6 +35,7 @@ import {
     BookOpen,
     HelpCircle,
     Image as ImageIcon,
+    ImageOff,
 } from "lucide-react";
 import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 import type { QuestionOption } from "@/lib/ai/schema";
@@ -478,15 +479,29 @@ export function QuestionPackagePreviewDialog({
                                         <ImageIcon className="h-3.5 w-3.5" />
                                         {t.packageImport?.figureSvg || "矢量配图 (SVG)"}
                                     </Label>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setShowSvgEditor(!showSvgEditor)}
-                                        className="h-6 text-xs text-muted-foreground"
-                                    >
-                                        {showSvgEditor ? "收起 SVG 代码" : "展开编辑 SVG 代码"}
-                                    </Button>
+                                    <div className="flex items-center gap-1">
+                                        {draft.figureSvg && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => updateDraft({ figureSvg: null, hasFigure: false })}
+                                                className="h-6 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 flex items-center gap-1"
+                                            >
+                                                <ImageOff className="h-3.5 w-3.5" />
+                                                {t.figure?.remove || "移除配图"}
+                                            </Button>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => setShowSvgEditor(!showSvgEditor)}
+                                            className="h-6 text-xs text-muted-foreground"
+                                        >
+                                            {showSvgEditor ? "收起 SVG 代码" : "展开编辑 SVG 代码"}
+                                        </Button>
+                                    </div>
                                 </div>
 
                                 {showSvgEditor && (

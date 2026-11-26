@@ -652,6 +652,51 @@ describe('/api/error-items', () => {
             expect(response.status).toBe(404);
             expect(data.message).toBe('Item not found');
         });
+
+        it('支持清空或更新矢量配图 figureSvg，非法 SVG 返回 400', async () => {
+            mocks.mockPrismaErrorItem.findUnique.mockResolvedValue({
+                id: 'e1',
+                userId: 'user-123',
+                subject: { name: '初中数学' },
+            });
+            mocks.mockPrismaErrorItem.update.mockImplementation(async (args: { data: Record<string, unknown> }) => args.data);
+
+            const clearRes = await PUT(
+                new Request('http://localhost/api/error-items/e1', {
+                    method: 'PUT',
+                    body: JSON.stringify({ figureSvg: null, hasFigure: false }),
+                    headers: { 'Content-Type': 'application/json' },
+                }),
+                { params: Promise.resolve({ id: 'e1' }) },
+            );
+            expect(clearRes.status).toBe(200);
+            expect(mocks.mockPrismaErrorItem.update).toHaveBeenLastCalledWith(expect.objectContaining({
+                data: { figureSvg: null, hasFigure: false },
+            }));
+
+            const updateRes = await PUT(
+                new Request('http://localhost/api/error-items/e1', {
+                    method: 'PUT',
+                    body: JSON.stringify({ figureSvg: '<svg onload="x()"><circle cx="5" cy="5" r="3"/></svg>' }),
+                    headers: { 'Content-Type': 'application/json' },
+                }),
+                { params: Promise.resolve({ id: 'e1' }) },
+            );
+            expect(updateRes.status).toBe(200);
+            const savedData = mocks.mockPrismaErrorItem.update.mock.calls.at(-1)?.[0]?.data;
+            expect(savedData.hasFigure).toBe(true);
+            expect(savedData.figureSvg).not.toContain('onload');
+
+            const badRes = await PUT(
+                new Request('http://localhost/api/error-items/e1', {
+                    method: 'PUT',
+                    body: JSON.stringify({ figureSvg: 'not-svg' }),
+                    headers: { 'Content-Type': 'application/json' },
+                }),
+                { params: Promise.resolve({ id: 'e1' }) },
+            );
+            expect(badRes.status).toBe(400);
+        });
     });
 
     describe('GET /api/error-items/list (获取错题列表)', () => {

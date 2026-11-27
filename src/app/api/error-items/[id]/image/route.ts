@@ -16,16 +16,17 @@ const bodySchema = z.object({
         .regex(/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/),
 });
 
-async function findOwnedImageItem(id: string) {
+/** 校验登录状态与题目归属，未通过时直接返回对应的错误响应 */
+async function checkImageItemOwnership(id: string): Promise<NextResponse | null> {
     const user = await getCurrentUser();
     if (!user) {
-        return { error: unauthorized("Authentication required") };
+        return unauthorized("Authentication required");
     }
     const item = await prisma.errorItem.findUnique({ where: { id }, select: { userId: true } });
     if (!item || item.userId !== user.id) {
-        return { error: notFound("Item not found") };
+        return notFound("Item not found");
     }
-    return { user };
+    return null;
 }
 
 /**
@@ -39,8 +40,8 @@ export async function PUT(
     const { id } = await params;
 
     try {
-        const ownership = await findOwnedImageItem(id);
-        if ("error" in ownership) return ownership.error;
+        const authError = await checkImageItemOwnership(id);
+        if (authError) return authError;
 
         const parsed = bodySchema.safeParse(await req.json().catch(() => null));
         if (!parsed.success) {
@@ -67,8 +68,8 @@ export async function DELETE(
     const { id } = await params;
 
     try {
-        const ownership = await findOwnedImageItem(id);
-        if ("error" in ownership) return ownership.error;
+        const authError = await checkImageItemOwnership(id);
+        if (authError) return authError;
 
         await prisma.errorItem.update({ where: { id }, data: { originalImageUrl: "" } });
         logger.info({ errorItemId: id }, 'Original image removed');

@@ -1,9 +1,9 @@
 version: '3'
 
 services:
-  wrong-notebook:
-    image: ghcr.io/margrop/wrong-notebook:latest
-    container_name: wrong-notebook
+  mathlib:
+    image: ghcr.io/magic-turtlecn/mathlib:latest
+    container_name: mathlib
     restart: always
     ports:
       - "3000:3000"

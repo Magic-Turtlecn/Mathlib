@@ -6,7 +6,7 @@
   "main": "main.js",
   "author": {
     "name": "Magic-Turtlecn",
-    "email": "contact@mathlib.io"
+    "email": "Magic-Turtlecn@users.noreply.github.com"
   },
   "license": "MIT",
   "homepage": "https://github.com/Magic-Turtlecn/Mathlib",
@@ -91,7 +91,7 @@
         "deb"
       ],
       "artifactName": "Mathlib-Linux-${version}-${arch}.${ext}",
-      "maintainer": "Magic-Turtlecn <contact@mathlib.io>"
+      "maintainer": "Magic-Turtlecn <Magic-Turtlecn@users.noreply.github.com>"
     },
     "deb": {
       "depends": [

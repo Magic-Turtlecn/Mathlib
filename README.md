@@ -9,7 +9,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/Magic-Turtlecn/Mathlib?include_prereleases)](https://github.com/Magic-Turtlecn/Mathlib/releases)
 [![Build Status](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/packages.yml/badge.svg)](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/packages.yml)
-[![CI](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/ci.yml/badge.svg)](https://github.com/Magic-Turtlecn/Mathlib/actions/workflows/ci.yml)
 [![GitHub Repo stars](https://img.shields.io/github/stars/Magic-Turtlecn/Mathlib?style=social)](https://github.com/Magic-Turtlecn/Mathlib)
 
 Mathlib 旨在帮助学生、家长与老师零门槛搭建本地个人初中数学题库。您可以直接复制内置的「通用 Agent 提示词」配合任意外部大模型网页端（如 DeepSeek、ChatGPT、Claude、Kimi 等）看图整理题目，再一键粘贴入库，**无需配置 API Key 即可使用完整录题与组卷流程**；也可在设置中填入 API Key 使用内置拍照识题与智能解题能力。

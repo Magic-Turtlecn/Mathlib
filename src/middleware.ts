@@ -22,12 +22,15 @@ export async function middleware(req: NextRequest) {
 
     try {
         const isSingleUser = isSingleUserMode();
-        const secret = process.env.NEXTAUTH_SECRET || "supersecret-dev-secret";
-        const token = await getToken({
-            req,
-            secret,
-            cookieName: "next-auth.session-token", // Explicitly look for the standardized cookie
-        });
+        const secret = process.env.NEXTAUTH_SECRET
+            || (process.env.NODE_ENV !== "production" ? "supersecret-dev-secret" : undefined);
+        const token = secret
+            ? await getToken({
+                req,
+                secret,
+                cookieName: "next-auth.session-token", // Explicitly look for the standardized cookie
+            })
+            : null;
 
         const isAuth = !!token;
         const isAuthPage = req.nextUrl.pathname.startsWith("/login") || req.nextUrl.pathname.startsWith("/register");
@@ -50,7 +53,7 @@ export async function middleware(req: NextRequest) {
             }
 
             // 未登录时自动签发 admin 会话 Cookie 并放行
-            if (!isAuth) {
+            if (!isAuth && secret) {
                 const sessionToken = await encode({
                     token: DEFAULT_ADMIN_TOKEN,
                     secret,

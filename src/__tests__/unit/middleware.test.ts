@@ -176,6 +176,23 @@ describe('middleware', () => {
 
             process.env.NEXTAUTH_SECRET = originalSecret;
         });
+
+        it('生产环境未设置 NEXTAUTH_SECRET 时不应使用开发回退密钥', async () => {
+            const originalSecret = process.env.NEXTAUTH_SECRET;
+            delete process.env.NEXTAUTH_SECRET;
+            vi.stubEnv('NODE_ENV', 'production');
+            vi.mocked(getToken).mockResolvedValue(null);
+
+            const req = new NextRequest('http://localhost:3000/notebooks');
+            const response = await middleware(req);
+
+            expect(getToken).not.toHaveBeenCalled();
+            expect(response?.status).toBe(307);
+            expect(response?.headers.get('location')).toContain('/login');
+
+            vi.unstubAllEnvs();
+            process.env.NEXTAUTH_SECRET = originalSecret;
+        });
     });
 
     describe('路径匹配', () => {

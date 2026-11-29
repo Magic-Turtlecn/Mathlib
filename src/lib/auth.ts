@@ -43,8 +43,8 @@ export const authOptions: NextAuthOptions = {
             async authorize(credentials) {
                 logger.debug({ email: credentials?.email, autoLogin: credentials?.autoLogin }, 'Authorize called');
 
-                // 单用户免密自动登录支持
-                if (credentials?.autoLogin === 'true') {
+                // 单用户免密自动登录支持（仅在显式开启 SINGLE_USER_MODE 时生效）
+                if (credentials?.autoLogin === 'true' && process.env.SINGLE_USER_MODE === 'true') {
                     const defaultUser = await prisma.user.findFirst({
                         where: { role: 'admin', isActive: true },
                         orderBy: { createdAt: 'asc' },

@@ -20,7 +20,7 @@
 ## 自动检查
 
 - 公开历史检查（[check-public-history.py](scripts/check-public-history.py) 与 `.githooks/pre-push`）：推送前扫描私有文件路径、内网地址与私钥。
-- Dependabot：依赖漏洞告警与自动安全更新，配置见 [.github/dependabot.yml](.github/dependabot.yml)。
+- Dependabot alerts：依赖漏洞告警（人工评估后更新，不自动提交升级 PR）。
 - 密钥扫描与推送保护：阻止 API Key 等凭据进入仓库。
 
 ## 部署建议

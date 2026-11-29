@@ -48,7 +48,7 @@ npm run dev                 # http://localhost:3000，默认管理员 admin@loca
 
 ## 依赖与安全检查
 
-依赖由 [Dependabot](.github/dependabot.yml) 每周检查：次要版本和补丁版本合并成一个 PR，主版本升级单独提 PR；安全更新随时提交。Prisma 主版本升级会影响数据库迁移，需要人工评估。推送前可通过 `.githooks` 和 `scripts/check-public-history.py` 检查公开历史。
+依赖升级由维护者人工评估后手动更新（不启用自动版本升级 PR）；Prisma 主版本升级会影响数据库迁移，升级前需人工评估。推送前可通过 `.githooks` 和 `scripts/check-public-history.py` 检查公开历史。
 
 ## 许可
 

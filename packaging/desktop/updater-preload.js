@@ -1,0 +1,14 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('mathlibUpdater', {
+    getState: () => ipcRenderer.invoke('updater:get-state'),
+    onState: (handler) => {
+        const listener = (_event, state) => handler(state);
+        ipcRenderer.on('updater:state', listener);
+        return () => ipcRenderer.removeListener('updater:state', listener);
+    },
+    installNow: () => ipcRenderer.send('updater:install-now'),
+    deferInstall: () => ipcRenderer.send('updater:defer'),
+    openDownloadFolder: () => ipcRenderer.send('updater:open-folder'),
+    copyDownloadPath: () => ipcRenderer.invoke('updater:copy-path'),
+});

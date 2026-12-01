@@ -36,6 +36,8 @@
     "asar": false,
     "files": [
       "main.js",
+      "updater-utils.js",
+      "updater-preload.js",
       "package.json",
       "node_modules/**/*"
     ],

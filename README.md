@@ -20,7 +20,7 @@ Mathlib 旨在帮助学生、家长与老师零门槛搭建本地个人初中数
 针对个人学习与家庭日常使用，Mathlib 提供 **Windows 桌面端应用（EXE）**：
 - **纯本地免登录**：内置单用户模式（`SINGLE_USER_MODE=true`），安装打开直达「录入」首页，无需注册、无需记账号密码。
 - **零环境依赖**：内置独立 Node.js 服务端与 SQLite 轻量数据库，无需安装 Docker 或 Node.js。
-- **自动检查更新（Auto-Update）**：Windows 安装版每次启动自动检测最新版本并支持覆盖升级；也可随时按 `Alt` 键在顶部菜单「帮助」→「检查更新...」手动检测。
+- **自动检查更新（Auto-Update）**：Windows 安装版每次启动自动检测最新版本并支持跨版本直接升级；下载过程中显示进度与下载目录，下载完成后告知安装包保存路径并自动完成安装与重启；也可随时按 `Alt` 键在顶部菜单「帮助」→「检查更新...」手动检测。
 - **数据完全本地化**：所有题库、配图与试卷数据安全保存在本机系统应用数据目录（`%APPDATA%\Mathlib\data`），卸载或更新不会丢失。
 
 📥 **下载安装**：前往 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载最新版 Windows 安装包：

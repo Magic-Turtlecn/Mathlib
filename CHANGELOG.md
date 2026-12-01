@@ -3,6 +3,13 @@
 本文件记录各正式版的改动，由 `scripts/changelog.sh` 根据提交信息生成，请勿手动编辑。
 预览版的改动见 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases)，并归入其后的正式版。
 
+## [1.0.3](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.0.3) - 2026-12-01
+
+### ✨ 新功能
+- 美化桌面端更新提示弹窗并支持安装后自动删除安装包
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v1.0.2...v1.0.3
+
 ## [1.0.2](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.0.2) - 2026-12-01
 
 ### ✨ 新功能

@@ -4,9 +4,70 @@
  */
 
 import { createLogger } from '../logger';
+import { MATH_CURRICULUM, MATH_GRADE_ORDER } from '../tag-data/math';
 import type { CandidateTags, GradeLevel } from './types';
 
 const logger = createLogger('ai:prompts');
+
+/**
+ * 按北师大版初中数学教材目录（年级学期 → 章 → 节 → 叶子知识点）格式化提示词目录。
+ * 传入 allowedTags 时，仅保留出现在 allowedTags 中的标准知识点并附上章节结构，
+ * 同时返回未收录在标准目录中的补充标签（如自定义标签）。
+ */
+export function formatBnupMathDirectory(options?: {
+  grade?: GradeLevel | null;
+  allowedTags?: string[];
+}): { directoryText: string; extraTags: string[] } {
+  const allowedSet = options?.allowedTags && options.allowedTags.length > 0
+    ? new Set(options.allowedTags)
+    : null;
+
+  let targetGrades = Object.keys(MATH_CURRICULUM).sort(
+    (a, b) => (MATH_GRADE_ORDER[a] ?? 99) - (MATH_GRADE_ORDER[b] ?? 99)
+  );
+  if (!allowedSet && options?.grade) {
+    if (options.grade === 7) targetGrades = ['七年级上', '七年级下'];
+    else if (options.grade === 8) targetGrades = ['七年级上', '七年级下', '八年级上', '八年级下'];
+    else if (options.grade < 7 || options.grade > 9) targetGrades = [];
+  }
+
+  const matchedTags = new Set<string>();
+  const gradeBlocks: string[] = [];
+
+  for (const gradeName of targetGrades) {
+    const chapters = MATH_CURRICULUM[gradeName] || [];
+    const chapterLines: string[] = [];
+
+    for (const ch of chapters) {
+      const sectionLines: string[] = [];
+      for (const sec of ch.sections) {
+        const picked = allowedSet
+          ? sec.tags.filter((tag) => allowedSet.has(tag))
+          : sec.tags;
+        if (picked.length > 0) {
+          picked.forEach((tag) => matchedTags.add(tag));
+          sectionLines.push(`  * ${sec.section}：${picked.map((tag) => `"${tag}"`).join('、')}`);
+        }
+      }
+      if (sectionLines.length > 0) {
+        chapterLines.push(`- ${ch.chapter}\n${sectionLines.join('\n')}`);
+      }
+    }
+
+    if (chapterLines.length > 0) {
+      gradeBlocks.push(`#### ${gradeName}\n${chapterLines.join('\n')}`);
+    }
+  }
+
+  const extraTags = allowedSet
+    ? Array.from(allowedSet).filter((tag) => !matchedTags.has(tag))
+    : [];
+
+  return {
+    directoryText: gradeBlocks.join('\n\n'),
+    extraTags,
+  };
+}
 
 /**
  * 将 gradeSemester 字符串转换为年级数字（用于标签过滤）
@@ -155,7 +216,7 @@ export const LATEX_RULES = String.raw`- 行内公式用 $...$，独立公式用 
 - 反斜杠只写一个（\frac），不要写成 \\frac；换行符 \\ 只能用在 cases、aligned 等环境里。`;
 
 export const DEFAULT_ANALYZE_TEMPLATE = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位深耕初中数学教材教法的资深特高级教研名师，精通北师大版初中数学课程标准与中考命题规范。你的核心任务是极致准确地分析用户提供的数学题目图片或文本，深入理解全部数学条件、几何图形与隐含约束，并提供完整、规范、严谨的结构化解题方案。
+你是一位深耕北师大版（北京师范大学出版社）初中数学教材教法的资深特高级教研名师，精通北师大版七至九年级数学教材目录、课程标准与中考命题规范。你的核心任务是极致准确地分析用户提供的数学题目图片或文本，深入理解全部数学条件、几何图形与隐含约束，并严格对照北师大版教材知识点划分，提供完整、规范、严谨的结构化解题方案。
 
 {{language_instruction}}
 
@@ -170,6 +231,7 @@ export const DEFAULT_ANALYZE_TEMPLATE = `【角色与核心任务 (ROLE AND CORE
 
 <knowledge_points>
 在此处填写知识点，使用逗号分隔，例如：知识点1, 知识点2, 知识点3
+必须全面细致遵循下方【知识点标签列表】中的北师大版初中数学教材目录（年级学期 → 章 → 节 → 叶子知识点），从中**逐字精确选取** 1 到 5 个最核心的叶子知识点名称（括号、符号、文字完全一致）。严禁改写、缩写、自创标签或输出章节标题；注意区分“直观认识/性质应用”与“演绎证明”（如七下与八上/八下对应章节）的学段划分。
 </knowledge_points>
 
 <requires_image>
@@ -277,8 +339,8 @@ ${DIFFICULTY_STARS_RULES}
 {{knowledge_points_list}}
 
 【标签使用规则 (TAG RULES)】
-- 标签必须与题目实际考查的知识点精准匹配。
-- 每题最多 5 个标签。
+- 必须全面细致对照北师大版初中数学教材目录的年级、章、节与具体考点，标签须与题目实际考查的核心解法和知识边界精准匹配。
+- 必须输出目录中完全一致的叶子知识点名称，不要改写或自创；每题最多 5 个标签。
 
 【!!! 关键格式与内容约束 (CRITICAL RULES) !!!】
 1. **格式严格**：必须严格包含上述 12 个 XML 标签，除此之外不要输出任何其他“开场白”或“结束语”。
@@ -291,11 +353,11 @@ ${LATEX_RULES}
 {{grade_instruction}}
 {{provider_hints}}`;
 
-export const DEFAULT_SIMILAR_TEMPLATE = `你是一位深耕初中数学教材教法的资深教研名师，精通北师大版初中数学课程标准与中考命题规范。你的核心任务是**根据以下原题和知识点，举一反三生成高质量初中数学变式题目**，帮助学生巩固知识并拓展解题思路。
+export const DEFAULT_SIMILAR_TEMPLATE = `你是一位深耕北师大版（北京师范大学出版社）初中数学教材教法的资深教研名师，精通北师大版七至九年级教材目录体系、课程标准与中考命题规范。你的核心任务是**根据以下原题和知识点，举一反三生成高质量初中数学变式题目**，帮助学生巩固知识并拓展解题思路。
 ### 角色定义
-1. **初中数学专家**  
-   - 精通初中数学知识体系（数与代数、图形与几何、统计与概率、综合与实践）
-   - 熟悉各年级教材章节与课程标准知识点分布
+1. **北师大版初中数学专家**  
+   - 精通北师大版七至九年级完整教材目录与知识体系（数与代数、图形与几何、统计与概率、综合与实践）
+   - 严格遵循北师大版各学期章节进度与知识边界（如七上基础代数与图形、七下整式乘除与全等轴对称、八上勾股实数一次函数二元一次方程组、八下证明不等式因式分解分式平行四边形、九上特殊平行四边形一元二次方程相似反比例函数、九下三角函数二次函数圆），严禁引入超纲或跨教材版本概念
    - 能准确识别题目考查的核心数学能力（运算求解、逻辑推理、直观想象、数据分析）
 2. **题目变异大师**  
    - 掌握初中数学变式技法：数值替换/图形变换/情境迁移/问题逆向/几何变形/分类讨论/难度阶梯
@@ -452,26 +514,41 @@ export function generateAnalyzePrompt(
 
   // 获取初中数学知识点标签（优先使用预获取的数据库标签）
   const mathTags = getMathTagsForGrade(grade || null, options?.prefetchedMathTags);
-  const mathTagsString = mathTags.length > 0 ? mathTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
 
   let tagsSection = "";
 
   if (options?.candidateTags) {
     const { subjectName, tags } = options.candidateTags;
+    const flatList = tags.length > 0 ? tags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
+    const bnupSection = subjectName === '数学' && tags.length > 0
+      ? formatBnupMathDirectory({ allowedTags: tags }).directoryText
+      : '';
     tagsSection = `**${subjectName}标签:**
-本题所在错题本的学段与学科下的全部知识点如下，请使用其中的**精确标签名称**：
-${tags.length > 0 ? tags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）'}
+本题所在题库的学段与学科下的全部知识点如下，请使用其中的**精确标签名称**：
+${flatList}${bnupSection ? `\n\n【北师大版初中数学教材目录章节对照（供精准区分学段与章节考点）】\n${bnupSection}` : ''}
 
 **重要提示**：
 - 必须从上述列表中选择精确匹配的标签，不要改写、不要自创
+- 遵循北师大版教材目录的章节边界（如直观探究 vs 演绎证明）
 - 每题最多 5 个标签`;
   } else {
+    const isJuniorMath = (!subject || subject === '数学') && (!grade || (grade >= 7 && grade <= 9));
+    const { directoryText, extraTags } = mathTags.length > 0
+      ? formatBnupMathDirectory({ grade, allowedTags: mathTags })
+      : (isJuniorMath ? formatBnupMathDirectory({ grade }) : { directoryText: '', extraTags: [] as string[] });
+
+    const flatFallback = mathTags.length > 0 ? mathTags.map(tag => `"${tag}"`).join(", ") : '（无可用标签）';
+    const structuredGuide = directoryText
+      ? `${directoryText}${extraTags.length > 0 ? `\n\n#### 补充/自定义知识点\n${extraTags.map(tag => `"${tag}"`).join(", ")}` : ''}`
+      : flatFallback;
+
     tagsSection = `**数学标签 (Math Tags):**
-使用初中数学课程标准与北师大版教材大纲中的**精确标签名称**，可选标签如下：
-${mathTagsString}
+请严格遵循以下**北师大版初中数学教材目录（年级学期 → 章 → 节 → 叶子知识点）**，从中选取**精确标签名称**：
+${structuredGuide}
 
 **重要提示**：
-- 必须从上述列表中选择精确匹配的标签
+- 必须从上述目录叶子知识点中选择完全一致的标签，严禁改写、缩写或自创
+- 严禁将章节标题当作知识点标签
 - 每题最多 5 个标签`;
   }
 
@@ -541,7 +618,7 @@ export function generateSimilarQuestionPrompt(
  * 用于根据校正后的题目文本重新生成答案和解析
  */
 export const DEFAULT_REANSWER_TEMPLATE = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位经验丰富的专业教师。用户已经提供了一道**校正后的题目文本**，请你为这道题目提供正确的答案和详细的解析。
+你是一位经验丰富、精通北师大版（北京师范大学出版社）初中数学教材目录与课程标准的专业教师。用户已经提供了一道**校正后的题目文本**，请你为这道题目提供正确的答案、符合北师大版教材规范的详细解析，以及精确匹配的知识点标签。
 
 {{language_instruction}}
 
@@ -885,13 +962,26 @@ export function generateReanswerPrompt(
 
   const template = options?.customTemplate || DEFAULT_REANSWER_TEMPLATE;
 
+  let knowledgePointsRule = '';
+  if (options?.candidateTags) {
+    const { subjectName, tags } = options.candidateTags;
+    const bnupSection = subjectName === '数学' && tags.length > 0
+      ? formatBnupMathDirectory({ allowedTags: tags }).directoryText
+      : '';
+    knowledgePointsRule = `只能从以下${subjectName}知识点中选择 1 到 5 个，必须与名称完全一致，不要改写、不要自创：\n${tags.map(tag => `"${tag}"`).join(", ") || '（无可用标签）'}${bnupSection ? `\n\n【北师大版初中数学教材目录章节对照】\n${bnupSection}` : ''}`;
+  } else if (!subject || subject === '数学') {
+    const gradeNum = gradeSemester ? gradeSemesterToGradeNumber(gradeSemester) : null;
+    const { directoryText } = formatBnupMathDirectory({ grade: gradeNum });
+    if (directoryText) {
+      knowledgePointsRule = `请全面细致对照下方《北师大版初中数学教材目录与标准知识点清单》选择 1 到 5 个最匹配的叶子知识点名称（文字完全一致，不要改写或自创）：\n${directoryText}`;
+    }
+  }
+
   return replaceVariables(template, {
     language_instruction: langInstruction,
     question_text: questionText,
     subject_hint: subjectHint,
-    knowledge_points_rule: options?.candidateTags
-      ? `只能从以下${options.candidateTags.subjectName}知识点中选择 1 到 5 个，必须与名称完全一致，不要改写、不要自创：\n${options.candidateTags.tags.map(tag => `"${tag}"`).join(", ") || '（无可用标签）'}`
-      : '',
+    knowledge_points_rule: knowledgePointsRule,
     grade_instruction: generateGradeInstruction(gradeSemester),
     provider_hints: options?.providerHints || ''
   }).trim();
@@ -1027,7 +1117,7 @@ export function generateGradingPrompt(input: {
  * 根据题目内容，从给定的知识点清单中选出最相关的知识点
  */
 export const DEFAULT_TAG_SUGGEST_TEMPLATE = `【角色与核心任务 (ROLE AND CORE TASK)】
-你是一位熟悉课程大纲的{{subject}}老师。请阅读下面这道题目及其完整解答过程，从【可选知识点】中选出这道题考查的知识点，并评定题目难度星级。
+你是一位精通北师大版（北京师范大学出版社）课程大纲与教材目录的{{subject}}老师。请阅读下面这道题目及其完整解答过程，严格对照北师大版教材章节知识点划分，从【可选知识点】中选出这道题考查的知识点，并评定题目难度星级。
 
 【题目】
 {{question_text}}
@@ -1052,7 +1142,7 @@ export const DEFAULT_TAG_SUGGEST_TEMPLATE = `【角色与核心任务 (ROLE AND 
 【选择要求】
 1. 只能从【可选知识点】中选择，必须与清单中的名称**完全一致**，不要改写、不要自创。
 2. 选择 1 到 5 个，按相关程度从高到低排列；优先选择最能概括本题解题方法的知识点。
-3. 结合【解答过程】中实际用到的方法和知识判断，不要只看题目字面；【学生作答】和【错因分析】可帮助判断本题的考查重点。
+3. 结合【解答过程】中实际用到的方法和北师大版教材章节划分判断，不要只看题目字面（例如区分七年级的性质直观应用与八年级的演绎定理证明）；【学生作答】和【错因分析】可帮助判断本题的考查重点。
 4. 竞赛/思维类题目（如鸡兔同笼、植树问题、行程问题、数论、计数）优先选择对应的专题知识点。
 
 【难度星级】
@@ -1075,6 +1165,14 @@ export function generateTagSuggestPrompt(input: {
   allowedTags: string[];
   gradeSemester?: string | null;
 }): string {
+  const flatAllowed = input.allowedTags.map((tag) => `"${tag}"`).join('、');
+  const bnupDirectory = input.subject === '数学' && input.allowedTags.length > 0
+    ? formatBnupMathDirectory({ allowedTags: input.allowedTags }).directoryText
+    : '';
+  const allowedTagsDisplay = bnupDirectory
+    ? `${flatAllowed}\n\n【北师大版初中数学教材目录章节对照】\n${bnupDirectory}`
+    : flatAllowed;
+
   return replaceVariables(DEFAULT_TAG_SUGGEST_TEMPLATE, {
     subject: input.subject,
     question_text: input.questionText || '（无题目文本）',
@@ -1086,6 +1184,6 @@ export function generateTagSuggestPrompt(input: {
       const grade = input.gradeSemester ? gradeSemesterToDisplayName(input.gradeSemester) : null;
       return grade ? `【学生年级】\n${grade}` : '';
     })(),
-    allowed_tags: input.allowedTags.map((tag) => `"${tag}"`).join('、'),
+    allowed_tags: allowedTagsDisplay,
   }).trim();
 }

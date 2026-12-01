@@ -17,6 +17,8 @@ import {
     DEFAULT_SIMILAR_TEMPLATE,
     DEFAULT_REANSWER_TEMPLATE,
 } from '@/lib/ai/prompts';
+import { UNIVERSAL_AGENT_SYSTEM_PROMPT, buildBnupCurriculumDirectory } from '@/lib/agent-prompt-template';
+import { MATH_CURRICULUM } from '@/lib/tag-data/math';
 
 describe('AI Prompts', () => {
     describe('默认模板存在性', () => {
@@ -508,5 +510,48 @@ describe('知识点重新标注提示词', () => {
         const prompt = generateTagSuggestPrompt({ questionText: '1+1=?', subject: '数学', allowedTags: ['加法'] });
         expect(prompt).toContain('【解答过程】\n（无）');
         expect(prompt).toContain('【学生作答】\n（无）');
+    });
+});
+
+describe('北师大版初中数学教材目录提示词约束', () => {
+    it('通用 Agent 提示词完整收录七至九年级北师大版目录与所有叶子知识点', () => {
+        expect(UNIVERSAL_AGENT_SYSTEM_PROMPT).toContain('北师大版初中数学教材目录与标准知识点清单');
+        for (const [grade, chapters] of Object.entries(MATH_CURRICULUM)) {
+            expect(UNIVERSAL_AGENT_SYSTEM_PROMPT).toContain(grade);
+            for (const ch of chapters) {
+                expect(UNIVERSAL_AGENT_SYSTEM_PROMPT).toContain(ch.chapter);
+                for (const sec of ch.sections) {
+                    expect(UNIVERSAL_AGENT_SYSTEM_PROMPT).toContain(sec.section);
+                    for (const tag of sec.tags) {
+                        expect(UNIVERSAL_AGENT_SYSTEM_PROMPT).toContain(tag);
+                    }
+                }
+            }
+        }
+    });
+
+    it('buildBnupCurriculumDirectory 支持按年级过滤输出', () => {
+        const g7Only = buildBnupCurriculumDirectory(['七年级上']);
+        expect(g7Only).toContain('第一章 丰富的图形世界');
+        expect(g7Only).not.toContain('第二章 二次函数');
+    });
+
+    it('内置 AI 的 analyze / reanswer / retag 提示词在数学场景下均附带北师大版目录结构', () => {
+        const analyzePrompt = generateAnalyzePrompt('zh', 8, '数学');
+        expect(analyzePrompt).toContain('北师大版初中数学教材目录');
+        expect(analyzePrompt).toContain('第一章 勾股定理');
+        expect(analyzePrompt).not.toContain('第二章 二次函数');
+
+        const reanswerPrompt = generateReanswerPrompt('zh', '已知直角三角形两直角边分别为 3 和 4', '数学');
+        expect(reanswerPrompt).toContain('北师大版初中数学教材目录与标准知识点清单');
+        expect(reanswerPrompt).toContain('勾股定理的内容及公式');
+
+        const tagSuggestPrompt = generateTagSuggestPrompt({
+            questionText: '证明等腰三角形两底角相等',
+            subject: '数学',
+            allowedTags: ['等腰三角形的性质定理证明（三线合一、等边对等角）'],
+        });
+        expect(tagSuggestPrompt).toContain('北师大版初中数学教材目录章节对照');
+        expect(tagSuggestPrompt).toContain('1.1 等腰三角形的证明');
     });
 });

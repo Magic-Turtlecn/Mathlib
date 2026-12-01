@@ -15,7 +15,8 @@ const { spawn } = require('node:child_process');
 const {
     isCrossVersionUpgrade,
     resolveUpdaterDownloadDir,
-    formatReleaseNotes,
+    parseReleaseNotesToBlocks,
+    findObsoleteUpdaterFiles,
 } = require('./updater-utils');
 
 let autoUpdater = null;
@@ -41,12 +42,15 @@ let startupHistoryCleared = false;
 let quitting = false;
 let isManualCheck = false;
 let installCountdownTimer = null;
+let cleanupRetryTimer = null;
 let updaterIpcRegistered = false;
+let currentUpdaterWindowHeight = 320;
 let updaterState = {
     phase: 'idle',
     currentVersion: '',
     targetVersion: '',
     crossVersion: false,
+    releaseNotesBlocks: [],
     percent: 0,
     transferredMB: '0.0',
     totalMB: '0.0',
@@ -293,84 +297,264 @@ function buildAppMenu() {
     return Menu.buildFromTemplate(template);
 }
 
-const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 更新</title>
+const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件更新</title>
 <style>
-  :root{--bg:#ffffff;--fg:#18181b;--muted:#71717a;--card:#f4f4f5;--border:#e4e4e7;--primary:#4f46e5;--primary-fg:#ffffff;--success:#059669}
-  @media(prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#fafafa;--muted:#a1a1aa;--card:#27272a;--border:#3f3f46;--primary:#6366f1;--success:#10b981}}
+  :root{
+    --bg:#ffffff;--fg:#0f172a;--muted:#64748b;--card:#f8fafc;--card-2:#f1f5f9;
+    --border:#e2e8f0;--primary:#4f46e5;--primary-hover:#4338ca;--primary-fg:#ffffff;
+    --primary-soft:rgba(79,70,229,.10);--success:#059669;--warn-bg:#fffbeb;--warn-fg:#92400e;--warn-border:#fde68a
+  }
+  @media(prefers-color-scheme:dark){:root{
+    --bg:#141418;--fg:#f8fafc;--muted:#94a3b8;--card:#1e1e26;--card-2:#272732;
+    --border:#2e2e3a;--primary:#6366f1;--primary-hover:#818cf8;--primary-fg:#ffffff;
+    --primary-soft:rgba(99,102,241,.16);--success:#10b981;--warn-bg:rgba(245,158,11,.12);--warn-fg:#fcd34d;--warn-border:rgba(245,158,11,.3)
+  }}
   *{box-sizing:border-box}
-  body{margin:0;padding:18px 20px;font-family:system-ui,-apple-system,"Microsoft YaHei UI",sans-serif;background:var(--bg);color:var(--fg);font-size:13px;line-height:1.5;user-select:none}
-  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
-  .title{font-size:15px;font-weight:700}
-  .badge{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--muted)}
-  .bar-wrap{height:8px;border-radius:999px;background:var(--card);overflow:hidden;border:1px solid var(--border);margin:10px 0 6px}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Microsoft YaHei UI",sans-serif;font-size:13px;line-height:1.5;user-select:none;overflow:hidden}
+  .shell{padding:18px 20px 16px;display:flex;flex-direction:column;gap:12px;height:100vh}
+  .header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .head-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-box{width:36px;height:36px;border-radius:10px;background:var(--primary-soft);color:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .title{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .subtitle{font-size:12px;color:var(--muted);margin-top:1px}
+  .badge{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--primary-soft);color:var(--primary);white-space:nowrap;flex-shrink:0}
+  .notes-box{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;flex:1;min-height:96px;max-height:175px;overflow-y:auto;user-select:text}
+  .notes-label{font-size:11px;font-weight:600;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.03em}
+  .note-heading{font-size:12.5px;font-weight:700;color:var(--fg);margin:8px 0 4px}
+  .note-heading:first-child{margin-top:0}
+  .note-item{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--fg);margin:3px 0;line-height:1.5}
+  .note-dot{color:var(--primary);font-weight:700;flex-shrink:0;line-height:1.4}
+  .note-text{font-size:12px;color:var(--muted);margin:6px 0 0;word-break:break-word}
+  .progress-section{display:flex;flex-direction:column;gap:6px}
+  .bar-wrap{height:8px;border-radius:999px;background:var(--card-2);overflow:hidden;border:1px solid var(--border)}
   .bar{height:100%;width:0%;background:linear-gradient(90deg,var(--primary),var(--success));transition:width .2s ease}
-  .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px}
-  .path-box{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:8px 0 12px}
-  .path-label{font-size:11px;color:var(--muted);margin-bottom:3px}
-  .path-val{font-family:Consolas,ui-monospace,monospace;font-size:11.5px;word-break:break-all;user-select:text;color:var(--fg)}
-  .countdown{font-size:12.5px;font-weight:600;color:var(--primary);margin-bottom:12px;min-height:18px}
-  .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
-  button{border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer}
-  button:hover{filter:brightness(.95)}
-  button.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
-  button:disabled{opacity:.5;cursor:not-allowed}
+  .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+  .path-box{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:9px 11px}
+  .path-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+  .path-label{font-size:11px;font-weight:600;color:var(--muted)}
+  .path-tools{display:flex;gap:6px}
+  .mini-btn{border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:6px;padding:2px 8px;font-size:11px;font-weight:500;cursor:pointer}
+  .mini-btn:hover{background:var(--card-2)}
+  .path-val{font-family:Consolas,ui-monospace,monospace;font-size:11.5px;word-break:break-all;user-select:text;color:var(--fg);line-height:1.4}
+  .notice-box{background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-fg);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.5}
+  .status-line{font-size:12px;font-weight:600;color:var(--primary);min-height:18px}
+  .actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:auto;padding-top:2px}
+  .btn{border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;transition:background .15s ease,opacity .15s ease}
+  .btn:hover:not(:disabled){background:var(--card-2)}
+  .btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .btn.primary:hover:not(:disabled){background:var(--primary-hover)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .hidden{display:none !important}
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:999px}
 </style>
-<div class="header">
-  <div class="title" id="title">正在准备更新…</div>
-  <div class="badge" id="ver-badge"></div>
-</div>
-<div class="bar-wrap"><div class="bar" id="bar"></div></div>
-<div class="meta"><span id="progress-text">0%</span><span id="speed-text"></span></div>
-<div class="path-box">
-  <div class="path-label" id="path-label">更新包下载位置</div>
-  <div class="path-val" id="path-val">—</div>
-</div>
-<div class="countdown" id="countdown"></div>
-<div class="actions">
-  <button id="btn-copy" type="button">复制路径</button>
-  <button id="btn-folder" type="button">打开文件夹</button>
-  <button id="btn-defer" type="button">退出时安装</button>
-  <button id="btn-install" class="primary" type="button" disabled>立即安装</button>
+<div class="shell">
+  <div class="header">
+    <div class="head-left">
+      <div class="icon-box" id="icon-box">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+      </div>
+      <div>
+        <div class="title" id="title">正在准备更新…</div>
+        <div class="subtitle" id="subtitle">Mathlib 桌面端</div>
+      </div>
+    </div>
+    <div class="badge" id="ver-badge"></div>
+  </div>
+
+  <div class="notes-box hidden" id="notes-box">
+    <div class="notes-label">更新说明</div>
+    <div id="notes-list"></div>
+  </div>
+
+  <div class="progress-section hidden" id="progress-section">
+    <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+    <div class="meta"><span id="progress-text">0%</span><span id="speed-text"></span></div>
+  </div>
+
+  <div class="path-box hidden" id="path-box">
+    <div class="path-head">
+      <div class="path-label" id="path-label">更新包下载位置</div>
+      <div class="path-tools">
+        <button class="mini-btn" id="btn-copy" type="button">复制路径</button>
+        <button class="mini-btn" id="btn-folder" type="button">打开文件夹</button>
+      </div>
+    </div>
+    <div class="path-val" id="path-val">—</div>
+  </div>
+
+  <div class="notice-box hidden" id="portable-box">
+    便携版（免安装版）不支持自动静默覆盖升级。请前往 GitHub Releases 下载最新便携版替换使用，您的数据保存在系统应用数据目录中，不会丢失。
+  </div>
+
+  <div class="status-line hidden" id="status-line"></div>
+
+  <div class="actions">
+    <button class="btn hidden" id="btn-secondary" type="button"></button>
+    <button class="btn primary hidden" id="btn-primary" type="button"></button>
+  </div>
 </div>
 <script>
   const api = window.mathlibUpdater;
   const el = (id) => document.getElementById(id);
+  let currentPhase = 'idle';
+
+  function setVisible(id, visible) {
+    el(id).classList.toggle('hidden', !visible);
+  }
+
+  function renderNotes(blocks) {
+    const container = el('notes-list');
+    container.textContent = '';
+    if (!Array.isArray(blocks) || blocks.length === 0) {
+      const p = document.createElement('div');
+      p.className = 'note-text';
+      p.textContent = '本次更新包含功能优化与稳定性改进。';
+      container.appendChild(p);
+      return;
+    }
+    for (const block of blocks) {
+      if (!block || !block.text) continue;
+      if (block.type === 'heading') {
+        const h = document.createElement('div');
+        h.className = 'note-heading';
+        h.textContent = block.text;
+        container.appendChild(h);
+      } else if (block.type === 'item') {
+        const row = document.createElement('div');
+        row.className = 'note-item';
+        const dot = document.createElement('span');
+        dot.className = 'note-dot';
+        dot.textContent = '•';
+        const txt = document.createElement('span');
+        txt.textContent = block.text;
+        row.appendChild(dot);
+        row.appendChild(txt);
+        container.appendChild(row);
+      } else {
+        const p = document.createElement('div');
+        p.className = 'note-text';
+        p.textContent = block.text;
+        container.appendChild(p);
+      }
+    }
+  }
+
   function render(s) {
     if (!s) return;
-    const crossText = s.crossVersion ? '（跨版本升级）' : '';
-    el('ver-badge').textContent = s.targetVersion ? 'v' + s.currentVersion + ' → v' + s.targetVersion : '';
-    if (s.phase === 'downloading') {
-      el('title').textContent = '正在下载更新包' + crossText;
+    currentPhase = s.phase;
+    const verRange = s.targetVersion ? 'v' + s.currentVersion + ' → v' + s.targetVersion : '';
+    el('subtitle').textContent = verRange ? '版本变化：' + verRange : 'Mathlib 桌面端';
+    el('ver-badge').textContent = s.crossVersion ? '跨版本升级' : (s.phase === 'portable' ? '便携版' : '新版本');
+    setVisible('ver-badge', Boolean(s.targetVersion));
+
+    const btnPrimary = el('btn-primary');
+    const btnSecondary = el('btn-secondary');
+    btnPrimary.disabled = false;
+    btnSecondary.disabled = false;
+
+    if (s.phase === 'available') {
+      el('title').textContent = '发现新版本 v' + s.targetVersion;
+      renderNotes(s.releaseNotesBlocks);
+      setVisible('notes-box', true);
+      setVisible('progress-section', false);
+      setVisible('path-box', true);
+      setVisible('portable-box', false);
+      setVisible('status-line', true);
+      el('path-label').textContent = '更新包下载目录';
+      el('path-val').textContent = s.downloadDir || '—';
+      el('status-line').textContent = '下载完成后将自动静默安装重启，并自动删除安装包。';
+      btnSecondary.textContent = '稍后提醒';
+      btnPrimary.textContent = '立即下载并自动安装';
+      setVisible('btn-secondary', true);
+      setVisible('btn-primary', true);
+    } else if (s.phase === 'portable') {
+      el('title').textContent = '发现新版本 v' + s.targetVersion;
+      renderNotes(s.releaseNotesBlocks);
+      setVisible('notes-box', true);
+      setVisible('progress-section', false);
+      setVisible('path-box', false);
+      setVisible('portable-box', true);
+      setVisible('status-line', false);
+      btnSecondary.textContent = '稍后再说';
+      btnPrimary.textContent = '前往 Releases 下载';
+      setVisible('btn-secondary', true);
+      setVisible('btn-primary', true);
+    } else if (s.phase === 'downloading') {
+      el('title').textContent = '正在下载更新包';
+      setVisible('notes-box', false);
+      setVisible('progress-section', true);
+      setVisible('path-box', true);
+      setVisible('portable-box', false);
+      setVisible('status-line', true);
       el('bar').style.width = Math.min(100, Math.max(0, s.percent || 0)) + '%';
       el('progress-text').textContent = (s.percent || 0).toFixed(1) + '% (' + s.transferredMB + ' / ' + s.totalMB + ' MB)';
       el('speed-text').textContent = s.speedMBps + ' MB/s';
       el('path-label').textContent = '更新包下载目录';
       el('path-val').textContent = s.downloadDir || '—';
-      el('countdown').textContent = '下载完成后将自动安装并重启应用…';
-      el('btn-install').disabled = true;
-      el('btn-defer').disabled = true;
+      el('status-line').textContent = '下载完成后将自动安装重启，并清理安装包…';
+      btnSecondary.textContent = '后台下载';
+      btnPrimary.textContent = '等待下载完成';
+      btnPrimary.disabled = true;
+      setVisible('btn-secondary', true);
+      setVisible('btn-primary', true);
     } else if (s.phase === 'downloaded') {
-      el('title').textContent = '更新包已下载完毕' + crossText;
+      el('title').textContent = '更新包已下载完毕';
+      setVisible('notes-box', false);
+      setVisible('progress-section', true);
+      setVisible('path-box', true);
+      setVisible('portable-box', false);
+      setVisible('status-line', true);
       el('bar').style.width = '100%';
       el('progress-text').textContent = '100% 下载完成';
       el('speed-text').textContent = '';
-      el('path-label').textContent = '更新包保存位置';
+      el('path-label').textContent = '更新包保存位置（安装后自动删除）';
       el('path-val').textContent = s.downloadedFile || s.downloadDir || '—';
-      el('countdown').textContent = s.countdown > 0 ? '将在 ' + s.countdown + ' 秒后自动退出并安装更新…' : '正在准备安装…';
-      el('btn-install').disabled = false;
-      el('btn-defer').disabled = false;
+      el('status-line').textContent = s.countdown > 0 ? '将在 ' + s.countdown + ' 秒后自动退出并静默安装…' : '正在准备安装…';
+      btnSecondary.textContent = '退出时安装';
+      btnPrimary.textContent = '立即安装并重启';
+      setVisible('btn-secondary', true);
+      setVisible('btn-primary', true);
     } else if (s.phase === 'installing') {
       el('title').textContent = '正在启动安装程序…';
+      setVisible('notes-box', false);
+      setVisible('progress-section', true);
+      setVisible('path-box', true);
+      setVisible('portable-box', false);
+      setVisible('status-line', true);
       el('bar').style.width = '100%';
-      el('path-label').textContent = '更新包保存位置';
+      el('progress-text').textContent = '正在覆盖安装';
+      el('speed-text').textContent = '';
+      el('path-label').textContent = '更新包保存位置（安装后自动删除）';
       el('path-val').textContent = s.downloadedFile || s.downloadDir || '—';
-      el('countdown').textContent = s.message || '正在关闭本地服务并覆盖安装，请稍候…';
-      el('btn-install').disabled = true;
-      el('btn-defer').disabled = true;
+      el('status-line').textContent = s.message || '正在关闭本地服务并静默安装，完成后将自动重启…';
+      btnSecondary.textContent = '退出时安装';
+      btnPrimary.textContent = '正在安装…';
+      btnSecondary.disabled = true;
+      btnPrimary.disabled = true;
+      setVisible('btn-secondary', true);
+      setVisible('btn-primary', true);
     }
   }
-  el('btn-install').addEventListener('click', () => api && api.installNow());
-  el('btn-defer').addEventListener('click', () => api && api.deferInstall());
+
+  el('btn-primary').addEventListener('click', () => {
+    if (!api) return;
+    if (currentPhase === 'available') api.startDownload();
+    else if (currentPhase === 'portable') api.openReleasePage();
+    else if (currentPhase === 'downloaded') api.installNow();
+  });
+
+  el('btn-secondary').addEventListener('click', () => {
+    if (!api) return;
+    if (currentPhase === 'available' || currentPhase === 'portable') api.dismissUpdate();
+    else if (currentPhase === 'downloading') api.hideWindow();
+    else if (currentPhase === 'downloaded') api.deferInstall();
+  });
+
   el('btn-folder').addEventListener('click', () => api && api.openDownloadFolder());
   el('btn-copy').addEventListener('click', async () => {
     if (!api) return;
@@ -379,6 +563,7 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 更新
     el('btn-copy').textContent = '已复制';
     setTimeout(() => { el('btn-copy').textContent = old; }, 1200);
   });
+
   if (api) {
     api.getState().then(render);
     api.onState(render);
@@ -405,9 +590,89 @@ function appendUpdaterLog(message) {
     }
 }
 
+function clearCleanupRetryTimer() {
+    if (cleanupRetryTimer) {
+        clearTimeout(cleanupRetryTimer);
+        cleanupRetryTimer = null;
+    }
+}
+
+/**
+ * 安装完成重启或确认已是最新版后，自动删除缓存目录中的过期/已安装安装包
+ */
+function cleanupInstalledUpdaterPackages({ forceCleanAll = false, retries = 5 } = {}) {
+    if (!app.isPackaged) return;
+    clearCleanupRetryTimer();
+
+    const cacheDir = getUpdaterCacheDir();
+    if (!cacheDir || !fs.existsSync(cacheDir)) return;
+
+    let entries = [];
+    try {
+        entries = fs.readdirSync(cacheDir);
+    } catch {
+        return;
+    }
+    if (entries.length === 0) return;
+
+    let updateInfo = null;
+    if (entries.includes('update-info.json')) {
+        try {
+            updateInfo = JSON.parse(fs.readFileSync(path.join(cacheDir, 'update-info.json'), 'utf8'));
+        } catch {
+            updateInfo = null;
+        }
+    }
+
+    const targets = findObsoleteUpdaterFiles(entries, app.getVersion(), { updateInfo, forceCleanAll });
+    if (targets.length === 0) return;
+
+    const removed = [];
+    let busyError = false;
+    for (const name of targets) {
+        const fullPath = path.join(cacheDir, name);
+        try {
+            fs.rmSync(fullPath, { recursive: true, force: true });
+            removed.push(fullPath);
+        } catch (err) {
+            const code = err && err.code;
+            if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
+                busyError = true;
+            }
+        }
+    }
+
+    if (removed.length > 0) {
+        console.log('[updater] 已自动删除已安装的更新包:', removed);
+        appendUpdaterLog(`已自动删除更新包：${removed.join(', ')}`);
+    }
+
+    // Windows 上安装器刚刚退出时文件句柄可能短暂未释放，延迟重试清理
+    if (busyError && retries > 0) {
+        cleanupRetryTimer = setTimeout(() => {
+            cleanupInstalledUpdaterPackages({ forceCleanAll, retries: retries - 1 });
+        }, 1500);
+    }
+}
+
+function getUpdaterWindowHeightForPhase(phase) {
+    return phase === 'available' || phase === 'portable' ? 470 : 310;
+}
+
+function resizeUpdaterWindowForPhase(phase) {
+    if (!updateWin || updateWin.isDestroyed()) return;
+    const nextHeight = getUpdaterWindowHeightForPhase(phase);
+    if (nextHeight !== currentUpdaterWindowHeight) {
+        currentUpdaterWindowHeight = nextHeight;
+        updateWin.setContentSize(540, nextHeight);
+        updateWin.center();
+    }
+}
+
 function pushUpdaterState(patch) {
     updaterState = { ...updaterState, ...patch };
     if (updateWin && !updateWin.isDestroyed()) {
+        resizeUpdaterWindowForPhase(updaterState.phase);
         updateWin.webContents.send('updater:state', updaterState);
     }
 }
@@ -422,14 +687,17 @@ function clearInstallCountdown() {
 function showUpdaterWindow() {
     if (updateWin && !updateWin.isDestroyed()) {
         if (updateWin.isMinimized()) updateWin.restore();
+        resizeUpdaterWindowForPhase(updaterState.phase);
         updateWin.show();
         updateWin.focus();
         updateWin.webContents.send('updater:state', updaterState);
         return updateWin;
     }
+    currentUpdaterWindowHeight = getUpdaterWindowHeightForPhase(updaterState.phase);
     updateWin = new BrowserWindow({
-        width: 520,
-        height: 295,
+        width: 540,
+        height: currentUpdaterWindowHeight,
+        useContentSize: true,
         resizable: false,
         minimizable: true,
         maximizable: false,
@@ -446,8 +714,18 @@ function showUpdaterWindow() {
     });
     updateWin.once('ready-to-show', () => {
         if (updateWin && !updateWin.isDestroyed()) {
+            resizeUpdaterWindowForPhase(updaterState.phase);
             updateWin.show();
             updateWin.webContents.send('updater:state', updaterState);
+        }
+    });
+    updateWin.on('close', () => {
+        if (quitting) return;
+        if (updaterState.phase === 'available' || updaterState.phase === 'portable') {
+            updaterState = { ...updaterState, phase: 'idle' };
+        } else if (updaterState.phase === 'downloaded') {
+            clearInstallCountdown();
+            appendUpdaterLog(`用户关闭更新倒计时窗口，转为退出时自动安装 v${updaterState.targetVersion}`);
         }
     });
     updateWin.on('closed', () => {
@@ -457,19 +735,43 @@ function showUpdaterWindow() {
     return updateWin;
 }
 
+function startUpdateDownload() {
+    if (!autoUpdater || updaterState.phase === 'downloading' || updaterState.phase === 'installing') return;
+    isManualCheck = false;
+    const downloadDir = updaterState.downloadDir || getUpdaterCacheDir();
+    pushUpdaterState({
+        phase: 'downloading',
+        downloadDir,
+        percent: 0,
+        transferredMB: '0.0',
+        totalMB: '0.0',
+        speedMBps: '0.0',
+    });
+    showUpdaterWindow();
+    if (win && !win.isDestroyed()) win.setProgressBar(0);
+    appendUpdaterLog(`开始下载更新 v${updaterState.currentVersion} -> v${updaterState.targetVersion}，目标目录：${downloadDir}`);
+    autoUpdater.downloadUpdate().catch((err) => {
+        if (win && !win.isDestroyed()) win.setProgressBar(-1);
+        pushUpdaterState({ phase: 'idle' });
+        if (updateWin && !updateWin.isDestroyed()) updateWin.close();
+        appendUpdaterLog(`下载更新失败：${err.message || err}`);
+        dialog.showErrorBox('下载更新失败', `下载过程出现错误：\n${err.message || err}`);
+    });
+}
+
 async function installDownloadedUpdate() {
     if (updaterState.phase === 'installing') return;
     clearInstallCountdown();
     pushUpdaterState({
         phase: 'installing',
         countdown: 0,
-        message: '正在关闭本地服务并启动静默安装，完成后将自动重启…',
+        message: '正在关闭本地服务并启动静默安装，完成后将自动重启并删除安装包…',
     });
     appendUpdaterLog(`开始自动安装更新 v${updaterState.targetVersion}，安装包：${updaterState.downloadedFile || updaterState.downloadDir}`);
     quitting = true;
     await stopServerAndWait(4000);
     setTimeout(() => {
-        // isSilent=true 静默覆盖安装（适配 oneClick:false 的跨版本更新），isForceRunAfter=true 安装后自动拉起新版
+        // isSilent=true 静默覆盖安装（适配 oneClick:false 的跨版本更新），isForceRunAfter=true 安装后自动拉起新版并清理安装包
         autoUpdater.quitAndInstall(true, true);
     }, 300);
 }
@@ -478,6 +780,21 @@ function registerUpdaterIpc() {
     if (updaterIpcRegistered) return;
     updaterIpcRegistered = true;
     ipcMain.handle('updater:get-state', () => updaterState);
+    ipcMain.on('updater:start-download', () => {
+        startUpdateDownload();
+    });
+    ipcMain.on('updater:dismiss', () => {
+        pushUpdaterState({ phase: 'idle' });
+        if (updateWin && !updateWin.isDestroyed()) updateWin.close();
+    });
+    ipcMain.on('updater:open-releases', () => {
+        shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib/releases');
+        pushUpdaterState({ phase: 'idle' });
+        if (updateWin && !updateWin.isDestroyed()) updateWin.close();
+    });
+    ipcMain.on('updater:hide', () => {
+        if (updateWin && !updateWin.isDestroyed()) updateWin.hide();
+    });
     ipcMain.on('updater:install-now', () => {
         void installDownloadedUpdate();
     });
@@ -490,7 +807,7 @@ function registerUpdaterIpc() {
                 type: 'info',
                 title: '已推迟自动安装',
                 message: '将在您关闭 Mathlib 时自动完成更新安装。',
-                detail: `更新包已保存在：\n${updaterState.downloadedFile || updaterState.downloadDir}`,
+                detail: `更新包位置：${updaterState.downloadedFile || updaterState.downloadDir}\n安装完成后将在下次启动时自动删除安装包。`,
                 buttons: ['确定'],
             });
         }
@@ -511,6 +828,7 @@ function registerUpdaterIpc() {
 }
 
 function setupAutoUpdater() {
+    cleanupInstalledUpdaterPackages();
     if (!autoUpdater) return;
     registerUpdaterIpc();
 
@@ -525,7 +843,7 @@ function setupAutoUpdater() {
 
     autoUpdater.on('checking-for-update', () => {
         console.log('[updater] 正在检查新版本...');
-        if (updaterState.phase !== 'downloading' && updaterState.phase !== 'downloaded') {
+        if (updaterState.phase !== 'downloading' && updaterState.phase !== 'downloaded' && updaterState.phase !== 'installing') {
             pushUpdaterState({ phase: 'checking' });
         }
     });
@@ -535,78 +853,19 @@ function setupAutoUpdater() {
         const currentVersion = app.getVersion();
         const crossVersion = isCrossVersionUpgrade(currentVersion, info.version);
         const downloadDir = getUpdaterCacheDir();
-
-        if (isPortable) {
-            pushUpdaterState({ phase: 'idle' });
-            dialog.showMessageBox(win, {
-                type: 'info',
-                title: '发现新版本',
-                message: `检测到 Mathlib 新版本 v${info.version}（当前版本 v${currentVersion}）${crossVersion ? ' [跨版本]' : ''}！`,
-                detail: '便携版（免安装版）不支持自动静默覆盖升级。请前往 GitHub Releases 下载最新便携版文件替换使用（数据目录位于用户数据目录，不会丢失）。',
-                buttons: ['前往下载', '稍后再说'],
-                defaultId: 0,
-                cancelId: 1,
-            }).then(({ response }) => {
-                if (response === 0) {
-                    shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib/releases');
-                }
-            });
-            return;
-        }
-
-        const releaseNotes = formatReleaseNotes(info.releaseNotes);
-        const detailLines = [
-            crossVersion ? `支持跨版本直接升级：v${currentVersion} → v${info.version}` : null,
-            `更新包下载位置：${downloadDir}`,
-            '下载完成后将显示具体文件路径并自动安装重启。',
-            releaseNotes ? `\n更新说明：\n${releaseNotes.slice(0, 500)}` : null,
-        ].filter(Boolean);
+        const releaseNotesBlocks = parseReleaseNotesToBlocks(info.releaseNotes);
 
         pushUpdaterState({
-            phase: 'available',
+            phase: isPortable ? 'portable' : 'available',
             currentVersion,
             targetVersion: info.version,
             crossVersion,
+            releaseNotesBlocks,
             downloadDir,
             downloadedFile: '',
             percent: 0,
         });
-
-        dialog.showMessageBox(win, {
-            type: 'info',
-            title: '发现新版本',
-            message: `检测到 Mathlib 新版本 v${info.version}（当前版本为 v${currentVersion}）。`,
-            detail: detailLines.join('\n'),
-            buttons: ['立即下载并自动安装', '稍后提醒'],
-            defaultId: 0,
-            cancelId: 1,
-        }).then(({ response }) => {
-            if (response === 0) {
-                pushUpdaterState({
-                    phase: 'downloading',
-                    currentVersion,
-                    targetVersion: info.version,
-                    crossVersion,
-                    downloadDir,
-                    percent: 0,
-                    transferredMB: '0.0',
-                    totalMB: '0.0',
-                    speedMBps: '0.0',
-                });
-                showUpdaterWindow();
-                if (win && !win.isDestroyed()) win.setProgressBar(0);
-                appendUpdaterLog(`开始下载更新 v${currentVersion} -> v${info.version}，目标目录：${downloadDir}`);
-                autoUpdater.downloadUpdate().catch((err) => {
-                    if (win && !win.isDestroyed()) win.setProgressBar(-1);
-                    pushUpdaterState({ phase: 'idle' });
-                    if (updateWin && !updateWin.isDestroyed()) updateWin.close();
-                    appendUpdaterLog(`下载更新失败：${err.message || err}`);
-                    dialog.showErrorBox('下载更新失败', `下载过程出现错误：\n${err.message || err}`);
-                });
-            } else {
-                pushUpdaterState({ phase: 'idle' });
-            }
-        });
+        showUpdaterWindow();
     });
 
     autoUpdater.on('download-progress', (progress) => {
@@ -628,6 +887,7 @@ function setupAutoUpdater() {
 
     autoUpdater.on('update-not-available', (info) => {
         console.log('[updater] 当前已是最新版本:', info?.version);
+        cleanupInstalledUpdaterPackages({ forceCleanAll: true });
         pushUpdaterState({ phase: 'idle' });
         if (isManualCheck) {
             dialog.showMessageBox(win, {
@@ -671,7 +931,7 @@ function setupAutoUpdater() {
         if (Notification.isSupported()) {
             new Notification({
                 title: `Mathlib v${info.version} 更新包已下载`,
-                body: `保存位置：${downloadedFile}\n即将自动安装并重启`,
+                body: `保存位置：${downloadedFile}\n即将自动安装重启并清理安装包`,
             }).show();
         }
 
@@ -723,7 +983,13 @@ function checkForUpdates(manual = false) {
         }
         return;
     }
-    if (updaterState.phase === 'downloading' || updaterState.phase === 'downloaded' || updaterState.phase === 'installing') {
+    if (
+        updaterState.phase === 'available'
+        || updaterState.phase === 'portable'
+        || updaterState.phase === 'downloading'
+        || updaterState.phase === 'downloaded'
+        || updaterState.phase === 'installing'
+    ) {
         if (manual) showUpdaterWindow();
         return;
     }
@@ -777,6 +1043,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('before-quit', () => {
         quitting = true;
         clearInstallCountdown();
+        clearCleanupRetryTimer();
         stopServer();
     });
 }

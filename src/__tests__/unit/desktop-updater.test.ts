@@ -18,7 +18,14 @@ const updaterUtils = require('../../../packaging/desktop/updater-utils.js') as {
         homeDir?: string;
         tempDir?: string;
     }) => string;
+    parseReleaseNotesToBlocks: (raw: unknown) => Array<{ type: 'heading' | 'item' | 'text'; text: string }>;
     formatReleaseNotes: (raw: unknown) => string;
+    extractVersionFromInstallerName: (fileName: string) => string | null;
+    findObsoleteUpdaterFiles: (
+        entries: string[],
+        currentVersion: string,
+        opts?: { updateInfo?: { version?: string; fileName?: string } | null; forceCleanAll?: boolean }
+    ) => string[];
 };
 
 describe('desktop updater utils', () => {
@@ -56,5 +63,55 @@ describe('desktop updater utils', () => {
             ])
         ).toBe('第一条\n\n第二条');
         expect(updaterUtils.formatReleaseNotes(null)).toBe('');
+    });
+
+    it('清洗 GitHub Releases 返回的 HTML 更新说明并解析为结构化块', () => {
+        const html = [
+            '<h3>✨ 新功能</h3>',
+            '<ul>',
+            '<li>支持自定义标签 &amp; 自动同步</li>',
+            '<li>支持跨版本自动更新</li>',
+            '</ul>',
+            '<p><strong>完整变更</strong>：<a class="commit-link" href="https://github.com/Magic-Turtlecn/Mathlib/compare/v1.0.1...v1.0.2"><tt>v1.0.1...v1.0.2</tt></a></p>',
+        ].join('\n');
+
+        expect(updaterUtils.parseReleaseNotesToBlocks(html)).toEqual([
+            { type: 'heading', text: '✨ 新功能' },
+            { type: 'item', text: '支持自定义标签 & 自动同步' },
+            { type: 'item', text: '支持跨版本自动更新' },
+            { type: 'text', text: '完整变更：v1.0.1...v1.0.2' },
+        ]);
+
+        expect(updaterUtils.formatReleaseNotes(html)).toBe(
+            '✨ 新功能\n• 支持自定义标签 & 自动同步\n• 支持跨版本自动更新\n完整变更：v1.0.1...v1.0.2'
+        );
+    });
+
+    it('准确提取安装包文件名版本号并筛选可安全删除的过期更新包', () => {
+        expect(updaterUtils.extractVersionFromInstallerName('Mathlib-Win-Setup-1.0.2-x64.exe')).toBe('1.0.2');
+        expect(updaterUtils.extractVersionFromInstallerName('Mathlib-Win-Setup-1.0.2-1-x64.exe')).toBe('1.0.2-1');
+        expect(updaterUtils.extractVersionFromInstallerName('Mathlib-Mac-1.2.0-arm64.dmg')).toBe('1.2.0');
+
+        const obsoleteAfterInstall = updaterUtils.findObsoleteUpdaterFiles(
+            ['Mathlib-Win-Setup-1.0.2-x64.exe', 'update-info.json', 'temp-123.exe'],
+            '1.0.2',
+            { updateInfo: { fileName: 'Mathlib-Win-Setup-1.0.2-x64.exe' } }
+        );
+        expect(obsoleteAfterInstall).toEqual([
+            'Mathlib-Win-Setup-1.0.2-x64.exe',
+            'update-info.json',
+            'temp-123.exe',
+        ]);
+
+        const keepNewerDeferred = updaterUtils.findObsoleteUpdaterFiles(
+            ['Mathlib-Win-Setup-1.0.1-x64.exe', 'Mathlib-Win-Setup-1.0.3-x64.exe', 'update-info.json', 'broken.tmp'],
+            '1.0.2',
+            { updateInfo: { version: '1.0.3', fileName: 'Mathlib-Win-Setup-1.0.3-x64.exe' } }
+        );
+        expect(keepNewerDeferred).toEqual(['Mathlib-Win-Setup-1.0.1-x64.exe', 'broken.tmp']);
+
+        expect(
+            updaterUtils.findObsoleteUpdaterFiles(['Mathlib-Win-Setup-1.0.3-x64.exe'], '1.0.2', { forceCleanAll: true })
+        ).toEqual(['Mathlib-Win-Setup-1.0.3-x64.exe']);
     });
 });

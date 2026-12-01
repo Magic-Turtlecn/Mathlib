@@ -131,14 +131,16 @@ export async function POST(req: Request) {
                 logger.debug({ finalGradeSemester, educationStage: user.educationStage, enrollmentYear: user.enrollmentYear }, 'Grade calculated');
             }
 
-            // 处理知识点标签
-            const tagNames: string[] = Array.isArray(knowledgePoints) ? knowledgePoints : [];
+            // 处理知识点标签（去重并清理空白）
+            const tagNames: string[] = Array.isArray(knowledgePoints)
+                ? Array.from(new Set(knowledgePoints.map((t) => t.trim()).filter(Boolean)))
+                : [];
             const tagConnections: { id: string }[] = [];
 
-            // 推断学科
+            // 推断学科（优先用题库名称，回退用传入的 subjectName）
             const subject = await tx.subject.findUnique({ where: { id: subjectId || '' } });
-            const subjectKey = inferSubjectFromName(subject?.name ?? null) || 'other';
-            logger.debug({ subjectId, subjectName: subject?.name, subjectKey }, 'Subject inferred');
+            const subjectKey = inferSubjectFromName(subject?.name ?? subjectName ?? null) || 'other';
+            logger.debug({ subjectId, subjectName: subject?.name ?? subjectName, subjectKey }, 'Subject inferred');
 
             // 处理每个标签
             for (const tagName of tagNames) {

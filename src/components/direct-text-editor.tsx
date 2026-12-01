@@ -218,7 +218,8 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                         onChange={setKnowledgePoints}
                         placeholder={t.editor?.tagsPlaceholder || "Enter knowledge tags, select from suggestions..."}
                         enterHint={t.editor?.createTagHint}
-                        subject={inferSubjectFromName(defaultNotebookName || null) || undefined}
+                        addButtonLabel={t.importFlow?.addCustomTag || "添加"}
+                        subject={inferSubjectFromName(defaultNotebookName || null) || "math"}
                     />
                     <p className="text-xs text-muted-foreground">
                         {t.editor?.tagsHint || "💡 Tag suggestions will appear as you type"}

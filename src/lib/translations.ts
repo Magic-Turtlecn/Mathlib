@@ -831,6 +831,10 @@ export const translations = {
             thresholdLoadFailed: "Failed to load the saved threshold. Please retry.",
             saveThreshold: "Save threshold",
             retryLoad: "Reload",
+            customTagsLabel: "Custom Tags for Import (Optional)",
+            customTagsPlaceholder: "Add custom tags (e.g. Midterm Final, Mock Exam) and press Enter...",
+            customTagsHint: "Any custom tags added here will be attached automatically when saving to the question bank.",
+            addCustomTag: "Add",
         },
         questionSimilarity: {
             title: "Compare similarity",
@@ -2022,6 +2026,10 @@ export const translations = {
             thresholdLoadFailed: "读取已保存的阈值失败，请重试。",
             saveThreshold: "保存阈值",
             retryLoad: "重新加载",
+            customTagsLabel: "录入附加自定义标签（可选）",
+            customTagsPlaceholder: "输入自定义标签（如：期中压轴、一诊复习、专题训练），回车或点击添加...",
+            customTagsHint: "在此添加的自定义标签会在题目录入题库时自动合并保存，并同步到标签库。",
+            addCustomTag: "添加",
         },
         questionSimilarity: {
             title: "比较相似度",

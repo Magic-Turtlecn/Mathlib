@@ -11,6 +11,7 @@ import { getApiErrorMessage, getErrorMessage } from "@/lib/error-message";
 import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { processImageFile } from "@/lib/image-utils";
+import { mergeKnowledgeTags } from "@/lib/item-tags";
 import { normalizeMistakeStatus } from "@/lib/mistake-status";
 import { fetchConfirmBeforeImport, saveParsedQuestion } from "@/lib/question-import";
 import type { ImportedQuestion } from "@/lib/question-import";
@@ -71,6 +72,7 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
     const [confirmBeforeImport, setConfirmBeforeImport] = useState(false);
     const [lastImported, setLastImported] = useState<ImportedQuestion | null>(null);
     const [batchBlobs, setBatchBlobs] = useState<Blob[] | null>(null);
+    const [customTags, setCustomTags] = useState<string[]>([]);
 
     const aiTimeout = config?.timeouts?.analyze || DEFAULT_AI_TIMEOUT;
     const safetyTimeout = aiTimeout + 10000;
@@ -113,16 +115,20 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
 
     /** 识别结果：未开启人工确认时直接入库，否则进入校对页 */
     const handleParsed = async (data: ParsedQuestion, imageUrl: string | null) => {
+        const mergedData = customTags.length > 0
+            ? { ...data, knowledgePoints: mergeKnowledgeTags(data.knowledgePoints || [], customTags) }
+            : data;
         if (!confirmBeforeImport) {
             setAnalysisStep('saving');
-            const imported = await saveParsedQuestion(data, { subjectId: importSubjectId, imageUrl });
+            const imported = await saveParsedQuestion(mergedData, { subjectId: importSubjectId, imageUrl });
             setLastImported(imported);
             setCurrentImage(null);
+            setCustomTags([]);
             frontendLogger.info(logPrefix, 'Imported without review', { id: imported.id });
             return;
         }
         setCurrentImage(imageUrl);
-        setParsedData(data);
+        setParsedData(mergedData);
         setStep("review");
     };
 
@@ -225,6 +231,7 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
             setStep("upload");
             setParsedData(null);
             setCurrentImage(null);
+            setCustomTags([]);
         }
     };
 
@@ -240,7 +247,8 @@ export function useQuestionImport({ logPrefix, analyzeSubjectId, importSubjectId
         parsedData, currentImage, aiTimeout,
         croppingImage, isCropperOpen, closeCropper: () => setIsCropperOpen(false),
         lastImported, dismissImported: () => setLastImported(null),
-        batchBlobs, closeBatch: () => setBatchBlobs(null),
+        batchBlobs, closeBatch: () => { setBatchBlobs(null); setCustomTags([]); },
+        customTags, setCustomTags,
         selectImage, cropComplete, startBatch, submitText, saveQuestion, saveReviewed, loadParsedData,
     };
 }

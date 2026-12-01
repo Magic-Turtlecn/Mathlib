@@ -21,6 +21,8 @@ import {
     type ParsedQuestionPackage,
 } from "@/lib/question-package-parser";
 import { UNIVERSAL_AGENT_SYSTEM_PROMPT } from "@/lib/agent-prompt-template";
+import { mergeKnowledgeTags } from "@/lib/item-tags";
+import { ImportCustomTags } from "./import-custom-tags";
 import { PackageBatchPanel } from "./package-import/package-batch-panel";
 import { PackageSinglePanel } from "./package-import/package-single-panel";
 import { QuestionPackagePreviewDialog } from "./package-import/question-package-preview-dialog";
@@ -32,6 +34,8 @@ interface TextInputZoneProps {
     onReviewPackage?: (pkg: ParsedQuestionPackage) => void;
     isAnalyzing: boolean;
     defaultNotebookName?: string;
+    customTags?: string[];
+    onCustomTagsChange?: (tags: string[]) => void;
 }
 
 export function TextInputZone({
@@ -41,12 +45,18 @@ export function TextInputZone({
     onReviewPackage,
     isAnalyzing,
     defaultNotebookName,
+    customTags: controlledCustomTags,
+    onCustomTagsChange,
 }: TextInputZoneProps) {
     const { t } = useLanguage();
     const [questionText, setQuestionText] = useState("");
+    const [localCustomTags, setLocalCustomTags] = useState<string[]>([]);
     const [isSavingDirect, setIsSavingDirect] = useState(false);
     const [savingProgress, setSavingProgress] = useState<{ current: number; total: number } | null>(null);
     const [showPromptHelp, setShowPromptHelp] = useState(false);
+
+    const customTags = controlledCustomTags ?? localCustomTags;
+    const setCustomTags = onCustomTagsChange ?? setLocalCustomTags;
 
     // 解析题包与选择状态
     const [unselectedIndices, setUnselectedIndices] = useState<Set<number>>(new Set());
@@ -149,6 +159,17 @@ export function TextInputZone({
         [packages]
     );
 
+    const applyCustomTags = useCallback(
+        (pkg: ParsedQuestionPackage): ParsedQuestionPackage => {
+            if (customTags.length === 0) return pkg;
+            return {
+                ...pkg,
+                knowledgePoints: mergeKnowledgeTags(pkg.knowledgePoints || [], customTags),
+            };
+        },
+        [customTags]
+    );
+
     // 单题直接入库
     const handleDirectImportSingle = async () => {
         if (!singlePackage || !onDirectImportPackage) return;
@@ -158,8 +179,9 @@ export function TextInputZone({
         }
         setIsSavingDirect(true);
         try {
-            await onDirectImportPackage(singlePackage);
+            await onDirectImportPackage(applyCustomTags(singlePackage));
             setQuestionText("");
+            setCustomTags([]);
         } finally {
             setIsSavingDirect(false);
         }
@@ -168,7 +190,9 @@ export function TextInputZone({
     // 批量录入选中的题目
     const handleDirectImportBatch = async () => {
         if (!packages || packages.length === 0) return;
-        const selectedPackages = packages.filter((_, idx) => selectedIndices.has(idx));
+        const selectedPackages = packages
+            .filter((_, idx) => selectedIndices.has(idx))
+            .map(applyCustomTags);
         if (selectedPackages.length === 0) {
             toast.warning(t.packageImport?.selectAtLeastOne || "请至少勾选 1 道题目进行录入");
             return;
@@ -188,6 +212,7 @@ export function TextInputZone({
                 toast.success(`成功一键录入 ${selectedPackages.length} 道题目！`);
             }
             setQuestionText("");
+            setCustomTags([]);
         } finally {
             setIsSavingDirect(false);
             setSavingProgress(null);
@@ -197,7 +222,7 @@ export function TextInputZone({
     const handleReview = (pkg?: ParsedQuestionPackage) => {
         const target = pkg || singlePackage;
         if (!target || !onReviewPackage) return;
-        onReviewPackage(target);
+        onReviewPackage(applyCustomTags(target));
     };
 
     const handleSubmit = async () => {
@@ -270,6 +295,14 @@ export function TextInputZone({
                         disabled={isAnalyzing || isSavingDirect}
                     />
                 </div>
+
+                {/* 录入附加自定义标签（适用于 AI 解题录入与单题/批量题包录入） */}
+                <ImportCustomTags
+                    value={customTags}
+                    onChange={setCustomTags}
+                    notebookName={defaultNotebookName}
+                    compact
+                />
 
                 {/* 多题结构化题包面板 */}
                 {isMultiPackage && packages ? (

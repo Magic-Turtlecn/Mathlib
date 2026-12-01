@@ -8,6 +8,7 @@ import { CorrectionEditor } from "@/components/correction-editor";
 import { DirectTextEditor } from "@/components/direct-text-editor";
 import { HomeHero } from "@/components/home-hero";
 import { ImageCropper } from "@/components/image-cropper";
+import { ImportCustomTags } from "@/components/import-custom-tags";
 import { ImportResultBanner } from "@/components/import-result-banner";
 import { TextInputZone } from "@/components/text-input-zone";
 import { UploadZone } from "@/components/upload-zone";
@@ -72,6 +73,7 @@ function HomeContent() {
         flow.setAnalysisStep('saving');
         await flow.saveQuestion({
             ...data,
+            subjectName: targetNotebook?.name || "数学",
             wrongAnswerText: data.wrongAnswerText || null,
             mistakeAnalysis: data.mistakeAnalysis || null,
             mistakeStatus: data.mistakeStatus || "unknown",
@@ -199,10 +201,18 @@ function HomeContent() {
                                     blobs={flow.batchBlobs}
                                     subjectId={initialNotebookId}
                                     timeout={flow.aiTimeout}
+                                    customTags={flow.customTags}
                                     onClose={flow.closeBatch}
                                 />
                             ) : inputMode === "image" ? (
-                                <UploadZone onImageSelect={flow.selectImage} isAnalyzing={flow.isBusy} />
+                                <div className="space-y-4">
+                                    <UploadZone onImageSelect={flow.selectImage} isAnalyzing={flow.isBusy} />
+                                    <ImportCustomTags
+                                        value={flow.customTags}
+                                        onChange={flow.setCustomTags}
+                                        notebookName={targetNotebook?.name}
+                                    />
+                                </div>
                             ) : inputMode === "text" ? (
                                 <TextInputZone
                                     onSubmit={flow.submitText}
@@ -211,6 +221,8 @@ function HomeContent() {
                                     onReviewPackage={handleReviewPackage}
                                     isAnalyzing={flow.isBusy}
                                     defaultNotebookName={targetNotebook?.name}
+                                    customTags={flow.customTags}
+                                    onCustomTagsChange={flow.setCustomTags}
                                 />
                             ) : (
                                 <DirectTextEditor

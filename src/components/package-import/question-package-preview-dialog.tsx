@@ -20,8 +20,10 @@ import { DifficultyStars } from "@/components/difficulty-stars";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
+import { TagInput } from "@/components/tag-input";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
+import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import {
     Eye,
     Edit3,
@@ -76,7 +78,6 @@ export function QuestionPackagePreviewDialog({
     const [activeTab, setActiveTab] = useState<"preview" | "edit">("preview");
     const [draft, setDraft] = useState<ParsedQuestionPackage>(() => ({ ...packageData }));
     const [isDirty, setIsDirty] = useState(false);
-    const [newTagInput, setNewTagInput] = useState("");
     const [showSvgEditor, setShowSvgEditor] = useState(() => Boolean(packageData.figureSvg));
 
     const updateDraft = (fields: Partial<ParsedQuestionPackage>) => {
@@ -108,25 +109,6 @@ export function QuestionPackagePreviewDialog({
             onSave(currentIndex, draft);
         }
         onClose();
-    };
-
-    // 标签管理
-    const handleAddTag = () => {
-        const tag = newTagInput.trim();
-        if (!tag || !draft) return;
-        if (!draft.knowledgePoints.includes(tag)) {
-            updateDraft({
-                knowledgePoints: [...draft.knowledgePoints, tag],
-            });
-        }
-        setNewTagInput("");
-    };
-
-    const handleRemoveTag = (tagToRemove: string) => {
-        if (!draft) return;
-        updateDraft({
-            knowledgePoints: draft.knowledgePoints.filter((t) => t !== tagToRemove),
-        });
     };
 
     // 选项管理 (选择题)
@@ -527,53 +509,19 @@ export function QuestionPackagePreviewDialog({
                                 )}
                             </div>
 
-                            {/* 知识点标签管理 */}
+                            {/* 知识点与自定义标签管理 */}
                             <div className="space-y-2">
                                 <Label className="text-xs font-semibold">
                                     {t.packageImport?.knowledgePoints || "知识点标签"}
                                 </Label>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    {draft.knowledgePoints.map((tag, idx) => (
-                                        <Badge
-                                            key={idx}
-                                            variant="secondary"
-                                            className="text-xs px-2 py-0.5 flex items-center gap-1"
-                                        >
-                                            <span>{tag}</span>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveTag(tag)}
-                                                className="hover:text-destructive transition-colors"
-                                            >
-                                                <X className="h-3 w-3" />
-                                            </button>
-                                        </Badge>
-                                    ))}
-
-                                    <div className="flex items-center gap-1">
-                                        <Input
-                                            value={newTagInput}
-                                            onChange={(e) => setNewTagInput(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Enter") {
-                                                    e.preventDefault();
-                                                    handleAddTag();
-                                                }
-                                            }}
-                                            placeholder={t.packageImport?.addTagPlaceholder || "回车添加标签..."}
-                                            className="h-7 text-xs w-36"
-                                        />
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={handleAddTag}
-                                            className="h-7 px-2 text-xs"
-                                        >
-                                            <Plus className="h-3 w-3" />
-                                        </Button>
-                                    </div>
-                                </div>
+                                <TagInput
+                                    value={draft.knowledgePoints}
+                                    onChange={(knowledgePoints) => updateDraft({ knowledgePoints })}
+                                    placeholder={t.packageImport?.addTagPlaceholder || "输入知识点或自定义标签后按回车添加..."}
+                                    enterHint={t.editor?.createTagHint}
+                                    addButtonLabel={t.importFlow?.addCustomTag || "添加"}
+                                    subject={inferSubjectFromName(draft.subject || null) || "math"}
+                                />
                             </div>
 
                             {/* 标准答案编辑 */}

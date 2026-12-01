@@ -1,5 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 import { processImageFile } from "@/lib/image-utils";
+import { mergeKnowledgeTags } from "@/lib/item-tags";
 import type { ParsedQuestion } from "@/lib/ai";
 import type { AnalyzeResponse, UserProfile } from "@/types/api";
 
@@ -80,11 +81,14 @@ export async function saveParsedQuestion(
 /** 压缩、识别并保存一张题目图片（批量导入时每个框调用一次） */
 export async function importQuestionImage(
     file: Blob,
-    options: { language: 'zh' | 'en'; subjectId?: string | null; timeout?: number; onStage?: (stage: 'analyzing' | 'saving') => void }
+    options: { language: 'zh' | 'en'; subjectId?: string | null; timeout?: number; customTags?: string[]; onStage?: (stage: 'analyzing' | 'saving') => void }
 ): Promise<ImportedQuestion> {
     const imageBase64 = await processImageFile(file instanceof File ? file : new File([file], "question.jpg", { type: file.type || "image/jpeg" }));
     options.onStage?.('analyzing');
     const parsed = await analyzeQuestionImage(imageBase64, options);
+    const mergedParsed = options.customTags && options.customTags.length > 0
+        ? { ...parsed, knowledgePoints: mergeKnowledgeTags(parsed.knowledgePoints || [], options.customTags) }
+        : parsed;
     options.onStage?.('saving');
-    return saveParsedQuestion(parsed, { subjectId: options.subjectId, imageUrl: imageBase64 });
+    return saveParsedQuestion(mergedParsed, { subjectId: options.subjectId, imageUrl: imageBase64 });
 }

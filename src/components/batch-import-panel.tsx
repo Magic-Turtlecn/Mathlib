@@ -15,6 +15,7 @@ interface BatchImportPanelProps {
     /** 指定错题本；为空时按 AI 识别的学科匹配或新建错题本 */
     subjectId?: string | null;
     timeout?: number;
+    customTags?: string[];
     onClose: () => void;
 }
 
@@ -30,7 +31,7 @@ interface BatchItem {
 const CONCURRENCY = 3;
 
 /** 一图多题：逐框识别并直接导入错题本 */
-export function BatchImportPanel({ blobs, subjectId, timeout, onClose }: BatchImportPanelProps) {
+export function BatchImportPanel({ blobs, subjectId, timeout, customTags, onClose }: BatchImportPanelProps) {
     const { t, language } = useLanguage();
     const [items, setItems] = useState<BatchItem[]>(() => blobs.map(() => ({ status: "pending" })));
     const startedRef = useRef(false);
@@ -46,6 +47,7 @@ export function BatchImportPanel({ blobs, subjectId, timeout, onClose }: BatchIm
                 language,
                 subjectId,
                 timeout,
+                customTags,
                 onStage: (stage) => updateItem(index, { status: stage }),
             });
             updateItem(index, { status: "success", imported });
@@ -56,7 +58,7 @@ export function BatchImportPanel({ blobs, subjectId, timeout, onClose }: BatchIm
             updateItem(index, { status: "failed", error: typeof mapped === "string" ? mapped : backendError });
             frontendLogger.error('[BatchImport]', 'Question import failed', { index, error: backendError });
         }
-    }, [blobs, language, subjectId, timeout, t.errors, updateItem]);
+    }, [blobs, customTags, language, subjectId, timeout, t.errors, updateItem]);
 
     const runAll = useCallback(async (indexes: number[]) => {
         const queue = [...indexes];

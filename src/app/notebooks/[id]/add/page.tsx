@@ -6,6 +6,7 @@ import { Camera, Sparkles } from "lucide-react";
 import { BatchImportPanel } from "@/components/batch-import-panel";
 import { CorrectionEditor } from "@/components/correction-editor";
 import { ImageCropper } from "@/components/image-cropper";
+import { ImportCustomTags } from "@/components/import-custom-tags";
 import { ImportResultBanner } from "@/components/import-result-banner";
 import { TextInputZone } from "@/components/text-input-zone";
 import { UploadZone } from "@/components/upload-zone";
@@ -175,10 +176,18 @@ export default function AddErrorPage() {
                                 blobs={flow.batchBlobs}
                                 subjectId={notebookId}
                                 timeout={flow.aiTimeout}
+                                customTags={flow.customTags}
                                 onClose={flow.closeBatch}
                             />
                         ) : inputMode === "image" ? (
-                            <UploadZone onImageSelect={flow.selectImage} isAnalyzing={flow.isBusy} />
+                            <div className="space-y-4">
+                                <UploadZone onImageSelect={flow.selectImage} isAnalyzing={flow.isBusy} />
+                                <ImportCustomTags
+                                    value={flow.customTags}
+                                    onChange={flow.setCustomTags}
+                                    notebookName={notebook.name}
+                                />
+                            </div>
                         ) : (
                             <TextInputZone
                                 onSubmit={flow.submitText}
@@ -187,6 +196,8 @@ export default function AddErrorPage() {
                                 onReviewPackage={handleReviewPackage}
                                 isAnalyzing={flow.isBusy}
                                 defaultNotebookName={notebook.name}
+                                customTags={flow.customTags}
+                                onCustomTagsChange={flow.setCustomTags}
                             />
                         )}
                     </div>

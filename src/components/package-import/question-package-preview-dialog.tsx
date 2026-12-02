@@ -17,12 +17,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DifficultyStars } from "@/components/difficulty-stars";
+import { MarkdownEditor } from "@/components/markdown-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
+import { FigureSpecEditor } from "@/components/figure-editor/figure-spec-editor";
 import { TagInput } from "@/components/tag-input";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
+import {
+    createEmptyFigureSpec,
+    parseSvgToFigureSpec,
+    serializeFigureSpecToSvg,
+    type FigureSpec,
+} from "@/lib/figure-spec";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import {
     Eye,
@@ -38,6 +46,7 @@ import {
     HelpCircle,
     Image as ImageIcon,
     ImageOff,
+    Code2,
 } from "lucide-react";
 import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 import type { QuestionOption } from "@/lib/ai/schema";
@@ -78,11 +87,28 @@ export function QuestionPackagePreviewDialog({
     const [activeTab, setActiveTab] = useState<"preview" | "edit">("preview");
     const [draft, setDraft] = useState<ParsedQuestionPackage>(() => ({ ...packageData }));
     const [isDirty, setIsDirty] = useState(false);
-    const [showSvgEditor, setShowSvgEditor] = useState(() => Boolean(packageData.figureSvg));
+    const [showFigureEditor, setShowFigureEditor] = useState(() =>
+        Boolean(packageData.figureSpec || packageData.figureSvg)
+    );
+    const [showRawSvgCode, setShowRawSvgCode] = useState(false);
 
     const updateDraft = (fields: Partial<ParsedQuestionPackage>) => {
         setDraft((prev) => ({ ...prev, ...fields }));
         setIsDirty(true);
+    };
+
+    const resolvedFigureSpec: FigureSpec =
+        draft.figureSpec ??
+        parseSvgToFigureSpec(draft.figureSvg) ??
+        createEmptyFigureSpec();
+
+    const handleFigureSpecChange = (nextSpec: FigureSpec) => {
+        const nextSvg = serializeFigureSpecToSvg(nextSpec);
+        updateDraft({
+            figureSpec: nextSpec,
+            figureSvg: nextSvg,
+            hasFigure: Boolean(nextSvg),
+        });
     };
 
     const handleSave = () => {
@@ -399,10 +425,10 @@ export function QuestionPackagePreviewDialog({
                                         可用 $...$ 编写数学公式
                                     </span>
                                 </Label>
-                                <Textarea
+                                <MarkdownEditor
                                     id="edit-question-text"
                                     value={draft.questionText}
-                                    onChange={(e) => updateDraft({ questionText: e.target.value })}
+                                    onChange={(questionText) => updateDraft({ questionText })}
                                     className="min-h-[140px] font-mono text-xs leading-relaxed"
                                     placeholder="输入题目文本..."
                                 />
@@ -454,20 +480,26 @@ export function QuestionPackagePreviewDialog({
                                 </div>
                             )}
 
-                            {/* 配图 SVG 编辑折叠区 */}
-                            <div className="space-y-2 p-3 rounded-xl border bg-muted/10">
-                                <div className="flex items-center justify-between">
+                            {/* 2D 图结构可视化编辑区 */}
+                            <div className="space-y-3 p-3 rounded-xl border bg-muted/10">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <Label className="text-xs font-semibold flex items-center gap-1.5">
                                         <ImageIcon className="h-3.5 w-3.5" />
-                                        {t.packageImport?.figureSvg || "矢量配图 (SVG)"}
+                                        {t.packageImport?.figureSpec || "平面图结构编辑"}
                                     </Label>
                                     <div className="flex items-center gap-1">
-                                        {draft.figureSvg && (
+                                        {(draft.figureSvg || draft.figureSpec) && (
                                             <Button
                                                 type="button"
                                                 variant="ghost"
                                                 size="sm"
-                                                onClick={() => updateDraft({ figureSvg: null, hasFigure: false })}
+                                                onClick={() =>
+                                                    updateDraft({
+                                                        figureSpec: null,
+                                                        figureSvg: null,
+                                                        hasFigure: false,
+                                                    })
+                                                }
                                                 className="h-6 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 flex items-center gap-1"
                                             >
                                                 <ImageOff className="h-3.5 w-3.5" />
@@ -478,33 +510,45 @@ export function QuestionPackagePreviewDialog({
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            onClick={() => setShowSvgEditor(!showSvgEditor)}
+                                            onClick={() => setShowFigureEditor(!showFigureEditor)}
                                             className="h-6 text-xs text-muted-foreground"
                                         >
-                                            {showSvgEditor ? "收起 SVG 代码" : "展开编辑 SVG 代码"}
+                                            {showFigureEditor ? "收起图编辑器" : "展开图编辑器"}
                                         </Button>
                                     </div>
                                 </div>
 
-                                {showSvgEditor && (
+                                {showFigureEditor && (
                                     <div className="space-y-2 pt-1">
-                                        <Textarea
-                                            value={draft.figureSvg || ""}
-                                            onChange={(e) =>
-                                                updateDraft({
-                                                    figureSvg: e.target.value.trim() ? e.target.value : null,
-                                                    hasFigure: Boolean(e.target.value.trim()),
-                                                })
-                                            }
-                                            placeholder='<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">...</svg>'
-                                            className="font-mono text-xs min-h-[90px]"
+                                        <FigureSpecEditor
+                                            value={resolvedFigureSpec}
+                                            onChange={handleFigureSpecChange}
                                         />
-                                        {draft.figureSvg && (
-                                            <div className="p-2 border rounded-lg bg-card">
-                                                <span className="text-[11px] text-muted-foreground block mb-1">配图即时预览：</span>
-                                                <QuestionFigure svg={draft.figureSvg} />
-                                            </div>
-                                        )}
+
+                                        <div className="pt-1 border-t">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowRawSvgCode((prev) => !prev)}
+                                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                            >
+                                                <Code2 className="h-3 w-3" />
+                                                {showRawSvgCode ? "隐藏序列化 SVG 源码" : "查看/覆盖 SVG 源码（仅 3D 立体图等高级场景）"}
+                                            </button>
+                                            {showRawSvgCode && (
+                                                <Textarea
+                                                    value={draft.figureSvg || ""}
+                                                    onChange={(e) =>
+                                                        updateDraft({
+                                                            figureSpec: null,
+                                                            figureSvg: e.target.value.trim() ? e.target.value : null,
+                                                            hasFigure: Boolean(e.target.value.trim()),
+                                                        })
+                                                    }
+                                                    placeholder='<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">...</svg>'
+                                                    className="mt-1.5 font-mono text-xs min-h-[80px]"
+                                                />
+                                            )}
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -529,10 +573,10 @@ export function QuestionPackagePreviewDialog({
                                 <Label htmlFor="edit-answer-text" className="text-xs">
                                     {t.packageImport?.standardAnswer || "标准答案"}
                                 </Label>
-                                <Textarea
+                                <MarkdownEditor
                                     id="edit-answer-text"
                                     value={draft.answerText}
-                                    onChange={(e) => updateDraft({ answerText: e.target.value })}
+                                    onChange={(answerText) => updateDraft({ answerText })}
                                     className="min-h-[80px] font-mono text-xs"
                                     placeholder="输入标准答案..."
                                 />
@@ -543,10 +587,10 @@ export function QuestionPackagePreviewDialog({
                                 <Label htmlFor="edit-analysis-text" className="text-xs">
                                     {t.packageImport?.analysis || "思路解析"}
                                 </Label>
-                                <Textarea
+                                <MarkdownEditor
                                     id="edit-analysis-text"
                                     value={draft.analysis}
-                                    onChange={(e) => updateDraft({ analysis: e.target.value })}
+                                    onChange={(analysis) => updateDraft({ analysis })}
                                     className="min-h-[110px] font-mono text-xs"
                                     placeholder="输入详细解题思路与解析..."
                                 />

@@ -51,21 +51,57 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
   "difficultyStars": 3,
   "knowledgePoints": ["精确选取自下方北师大版目录的叶子知识点名称1", "知识点2"],
   "hasFigure": false,
+  "figureSpec": null,
   "figureSvg": null,
   "options": null
 }
 \`\`\`
 
-【关键：题目配图 (figureSvg) 与图形选项 (options) 规则】
-1. **题目配图 (figureSvg)**：
-   - 几何题、函数图像、网格几何、立体几何等带有配图时，\`hasFigure\` 设为 \`true\`，并在 \`figureSvg\` 中输出高质量的矢量 \`<svg ...>...</svg>\` 字符串；无图填 \`null\`。
-   - 作图规范：
-     * 必须包含 \`viewBox\`（建议 \`viewBox="0 0 320 240"\` 或 \`viewBox="0 0 240 240"\`），不写死固定 width/height，确保响应式自适应。
-     * 线条：主轮廓使用 \`stroke="#000000" stroke-width="2" fill="none"\`，辅助线/切线使用 \`stroke-dasharray="4,3"\`，阴影/填充面用半透明 \`fill="#000000" fill-opacity="0.08"\`。
-     * 顶点标签：使用 \`<text font-family="sans-serif" font-size="14" font-weight="bold">\` 标注 A, B, C, D, O 等关键点。
-     * 坐标系与函数：必须绘制箭头坐标轴与原点 O，抛物线用三次/二次贝塞尔平滑绘制（如 \`<path d="M 40 180 Q 120 40 200 180" .../>\`）。
+【关键：题目配图 (figureSpec / figureSvg) 与图形选项 (options) 规则】
+1. **2D 平面图优先输出结构化 \`figureSpec\`（强烈推荐，禁止输出一坨扁平的 \`<path>\`）**：
+   - 当题目配图为 **2D 平面图**（平面几何三角形/四边形/圆/角、辅助线、平行线、平面直角坐标系直线、数轴等）时：
+     * 将 \`hasFigure\` 设为 \`true\`，\`figureSvg\` 填 \`null\`，并在 \`figureSpec\` 中输出结构化的点、线、圆/弧与文本标注，**不要手写扁平的 \`<svg>\` 或 \`<path>\`**！系统前端会自动渲染并允许用户可视化拖拽微调后序列化入库。
+     * 画布建议坐标系：\`width: 320, height: 240\`（左上角为 \`(0, 0)\`，向右为 x 正方向，向下为 y 正方向，图形主体留出约 25~35px 边距）。
+     * \`figureSpec\` 字段规范：
+       - \`points\`: 点数组 \`{ "id": "A", "x": 160, "y": 40 }\`（可选 \`showDot: true\` 绘制实心黑点，\`label: ""\` 可隐藏点名；点名默认自动外侧避让，无需手工算偏移）。
+       - \`segments\`: 线段数组 \`{ "from": "A", "to": "B", "style": "solid" }\`，\`style\` 取 \`"solid"\`（实线）或 \`"dashed"\`（虚线/辅助线），可选 \`"arrow": true\`（坐标轴/射线箭头）。
+       - \`circles\`: 圆数组 \`{ "center": "O", "r": 65, "style": "solid" }\`（也支持 \`"through": "A"\` 自动算半径）。
+       - \`arcs\`: 圆弧数组 \`{ "center": "O", "r": 40, "startAngle": 0, "endAngle": 90, "style": "solid" }\`（角度制：0° 向右、90° 向下、180° 向左、270° 向上，顺时针扫过）。
+       - \`curves\`: 平滑曲线数组 \`{ "points": [{"x": 60, "y": 180}, {"x": 160, "y": 50}, {"x": 260, "y": 180}], "mode": "smooth", "style": "solid" }\`（用于抛物线、反比例等光滑曲线；\`mode\` 取 \`"smooth"\` 平滑穿过各点或 \`"quadratic"\` 3 点二次贝塞尔）。
+       - \`labels\`: 自由文本数组 \`{ "text": "30°", "x": 115, "y": 175 }\`（角度、边长、函数表达式、图号等非顶点名称文本）。
 
-2. **选择题选项结构 (options)**：
+   - **2D 平面几何题示例（直角三角形与高线辅助线）**：
+     \`\`\`json
+     "hasFigure": true,
+     "figureSpec": {
+       "width": 320,
+       "height": 240,
+       "points": [
+         { "id": "A", "x": 120, "y": 45 },
+         { "id": "B", "x": 60, "y": 190 },
+         { "id": "C", "x": 260, "y": 190 },
+         { "id": "D", "x": 120, "y": 190, "showDot": true }
+       ],
+       "segments": [
+         { "from": "A", "to": "B", "style": "solid" },
+         { "from": "B", "to": "C", "style": "solid" },
+         { "from": "A", "to": "C", "style": "solid" },
+         { "from": "A", "to": "D", "style": "dashed" }
+       ],
+       "circles": [],
+       "arcs": [],
+       "labels": [
+         { "text": "30°", "x": 225, "y": 180 }
+       ]
+     },
+     "figureSvg": null
+     \`\`\`
+
+2. **非 2D 平面几何图（3D 立体图、抛物线/反比例等平滑曲线）使用 \`figureSvg\`**：
+   - 仅当配图是立体几何（如小正方体堆叠斜二测图）、二次/反比例函数平滑曲线或无法用点/线段/圆弧表达的图形时，\`figureSpec\` 填 \`null\`，在 \`figureSvg\` 中输出完整 \`<svg viewBox="0 0 320 240" xmlns="http://www.w3.org/2000/svg">...</svg>\`；无图则两者都填 \`null\`。
+   - \`figureSvg\` 作图规范：主轮廓 \`stroke="#000000" stroke-width="2" fill="none"\`，辅助线 \`stroke-dasharray="4,3"\`，不写死固定 width/height。
+
+3. **选择题选项结构 (options)**：
    - 当题目为选择题时，请填入 \`options\` 数组（通常 4 项，每项包含 \`label\`、\`text\`、\`figureSvg\`）：
      * 若选项为纯文字/公式：\`figureSvg\` 填 \`null\`，\`text\` 填选项文本（如 \`{"label": "A", "text": "x = 1", "figureSvg": null}\`）。
      * **若选项本身为独立图形（极为关键，如三视图辨析题、正方形方块拼图、函数图像四个选项）：**

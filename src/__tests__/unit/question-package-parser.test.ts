@@ -176,6 +176,43 @@ describe('question-package-parser', () => {
         expect(result?.options?.[1]).toEqual({ label: 'B', text: '纯文字', figureSvg: null });
     });
 
+    it('能够解析结构化 2D 图描述 figureSpec 并自动序列化为标准 SVG', () => {
+        const json = JSON.stringify({
+            questionText: '如图，在三角形 ABC 中，AD 垂直于 BC。',
+            answerText: '4',
+            analysis: '由勾股定理得 AD = 4。',
+            hasFigure: true,
+            figureSpec: {
+                width: 320,
+                height: 240,
+                points: [
+                    { id: 'A', x: 120, y: 40 },
+                    { id: 'B', x: 60, y: 190 },
+                    { id: 'C', x: 250, y: 190 },
+                    { id: 'D', x: 120, y: 190, showDot: true },
+                ],
+                segments: [
+                    { from: 'A', to: 'B', style: 'solid' },
+                    { from: 'B', to: 'C', style: 'solid' },
+                    { from: 'A', to: 'C', style: 'solid' },
+                    { from: 'A', to: 'D', style: 'dashed' },
+                ],
+                circles: [],
+                arcs: [],
+                labels: [{ text: '30°', x: 210, y: 180 }],
+            },
+            knowledgePoints: ['勾股定理的内容及公式'],
+        });
+
+        const result = tryParseQuestionPackage(json);
+        expect(result).not.toBeNull();
+        expect(result?.hasFigure).toBe(true);
+        expect(result?.figureSpec?.points).toHaveLength(4);
+        expect(result?.figureSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">');
+        expect(result?.figureSvg).toContain('stroke-dasharray="5,4"');
+        expect(result?.figureSvg).toContain('30°');
+    });
+
     it('normalizeGradeSemester 正常标准化各种格式', () => {
         expect(normalizeGradeSemester('初一上')).toBe('七年级上');
         expect(normalizeGradeSemester('初二下')).toBe('八年级下');

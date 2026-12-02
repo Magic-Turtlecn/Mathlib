@@ -165,6 +165,7 @@ function HomeContent() {
             requiresImage: false,
             subjectId: targetNotebookId || undefined,
             hasFigure: pkg.hasFigure,
+            figureSpec: pkg.figureSpec ?? null,
             figureSvg: pkg.figureSvg,
             options: pkg.options ?? undefined,
         });

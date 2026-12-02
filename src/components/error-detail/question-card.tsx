@@ -1,14 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { Shapes } from "lucide-react";
+import { FigureEditorDialog } from "@/components/figure-editor/figure-editor-dialog";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
 import { RegenerateFigureButton } from "@/components/regenerate-figure-button";
 import { RemoveQuestionFigureButton, RemoveQuestionImageButton, ReplaceQuestionImageButton } from "@/components/replace-question-image-button";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { toast } from "@/lib/feedback";
 import { EditButton, SaveCancelButtons, SectionHeader } from "./edit-controls";
 import { QuestionMetadata } from "./question-metadata";
 import { QuestionTags } from "./question-tags";
@@ -31,6 +35,7 @@ interface QuestionCardProps {
 export function QuestionCard({ item, educationStage, saveFields, onUpdate, reload, onEnlarge }: QuestionCardProps) {
     const { t } = useLanguage();
     const [showImage, setShowImage] = useState(false);
+    const [figureEditorOpen, setFigureEditorOpen] = useState(false);
     const question = useEditableField({
         read: () => item.questionText,
         save: (questionText) => saveFields({ questionText }),
@@ -76,6 +81,18 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                                     <RegenerateFigureButton errorItemId={item.id} onDone={onUpdate} />
                                 </>
                             )}
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setFigureEditorOpen(true)}
+                                className="flex items-center gap-2"
+                            >
+                                <Shapes className="h-4 w-4" />
+                                {item.figureSvg
+                                    ? (t.figure?.edit || "编辑图结构")
+                                    : (t.figure?.draw || "绘制平面图")}
+                            </Button>
                             {item.figureSvg && (
                                 <RemoveQuestionFigureButton
                                     onRemove={() => saveFields({ figureSvg: null, hasFigure: false })}
@@ -84,6 +101,18 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                         </>}
                     />
                 </div>
+
+                {figureEditorOpen && (
+                    <FigureEditorDialog
+                        open={figureEditorOpen}
+                        onOpenChange={setFigureEditorOpen}
+                        initialSvg={item.figureSvg}
+                        onSave={async ({ figureSvg }) => {
+                            await saveFields({ figureSvg, hasFigure: Boolean(figureSvg) });
+                            toast.success(t.figure?.editDone || "配图已保存");
+                        }}
+                    />
+                )}
             </CardContent>
         </Card>
     );

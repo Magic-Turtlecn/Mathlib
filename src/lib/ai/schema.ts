@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { sanitizeFigureSvg } from '../figure-svg';
+import { parseFigureSpec, serializeFigureSpecToSvg } from '../figure-spec';
 import { inferQuestionType } from '../question-type';
 
 export const QuestionOptionSchema = z.object({
@@ -224,7 +225,13 @@ export function sanitizeOptions(rawOptions: unknown): QuestionOption[] | null {
         const rawText = (item as Record<string, unknown>).text;
         const text = typeof rawText === 'string' && rawText.trim() ? rawText.trim() : null;
         const rawSvg = (item as Record<string, unknown>).figureSvg;
-        const figureSvg = typeof rawSvg === 'string' ? sanitizeFigureSvg(rawSvg) : null;
+        let figureSvg = typeof rawSvg === 'string' ? sanitizeFigureSvg(rawSvg) : null;
+        if (!figureSvg) {
+            const optSpec = parseFigureSpec((item as Record<string, unknown>).figureSpec);
+            if (optSpec) {
+                figureSvg = serializeFigureSpecToSvg(optSpec);
+            }
+        }
         result.push({ label, text, figureSvg });
     }
     return result.length > 0 ? result : null;

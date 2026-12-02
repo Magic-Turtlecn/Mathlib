@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ImageOff, Loader2, RefreshCw, Save } from "lucide-react";
+import { ImageOff, Loader2, RefreshCw, Save, Shapes } from "lucide-react";
 import { MetaFields } from "@/components/correction-editor/meta-fields";
 import { PreviewPanel } from "@/components/correction-editor/preview-panel";
+import { FigureEditorDialog } from "@/components/figure-editor/figure-editor-dialog";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { TagInput } from "@/components/tag-input";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,7 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
     const paperLevel = data.paperLevel ?? getDefaultPaperLevel(data.difficultyStars) ?? "a";
     const [isReanswering, setIsReanswering] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [figureEditorOpen, setFigureEditorOpen] = useState(false);
     const [educationStage, setEducationStage] = useState<string | undefined>(undefined);
     const [notebooks, setNotebooks] = useState<Notebook[]>([]);
 
@@ -213,22 +215,52 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 {/* 右侧：预览区 */}
                 <PreviewPanel
                     data={data}
-                    questionActions={data.figureSvg ? (
+                    questionActions={
                         <div className="flex flex-wrap gap-2">
                             <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                onClick={() => update({ figureSvg: null, hasFigure: false })}
-                                className="flex items-center gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                onClick={() => setFigureEditorOpen(true)}
+                                className="flex items-center gap-1.5"
                             >
-                                <ImageOff className="h-4 w-4" />
-                                {t.figure?.remove || "移除配图"}
+                                <Shapes className="h-4 w-4" />
+                                {data.figureSvg
+                                    ? (t.figure?.edit || "编辑图结构")
+                                    : (t.figure?.draw || "绘制平面图")}
                             </Button>
+                            {data.figureSvg && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => update({ figureSpec: null, figureSvg: null, hasFigure: false })}
+                                    className="flex items-center gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                >
+                                    <ImageOff className="h-4 w-4" />
+                                    {t.figure?.remove || "移除配图"}
+                                </Button>
+                            )}
                         </div>
-                    ) : undefined}
+                    }
                 />
             </div>
+
+            {figureEditorOpen && (
+                <FigureEditorDialog
+                    open={figureEditorOpen}
+                    onOpenChange={setFigureEditorOpen}
+                    initialSpec={data.figureSpec}
+                    initialSvg={data.figureSvg}
+                    onSave={({ figureSpec, figureSvg }) => {
+                        update({
+                            figureSpec,
+                            figureSvg,
+                            hasFigure: Boolean(figureSvg),
+                        });
+                    }}
+                />
+            )}
         </div>
     );
 }

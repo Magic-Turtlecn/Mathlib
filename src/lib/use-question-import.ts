@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ProgressStatus } from "@/components/ui/progress-feedback";
 import { useLanguage } from "@/contexts/LanguageContext";
 import type { ParsedQuestion } from "@/lib/ai";
+import type { FigureSpec } from "@/lib/figure-spec";
 import { getAnalysisErrorMessage } from "@/lib/analysis-error";
 import { apiClient } from "@/lib/api-client";
 import { getApiErrorMessage, getErrorMessage } from "@/lib/error-message";
@@ -26,6 +27,7 @@ export type ReviewedQuestion = ParsedQuestion & {
     paperLevel?: string;
     geogebraCommands?: string;
     svgAnimation?: string;
+    figureSpec?: FigureSpec | null;
 };
 
 interface ReanswerResponse {

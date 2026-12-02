@@ -5,6 +5,8 @@
  */
 
 import { sanitizeFigureSvg } from './figure-svg';
+import { parseFigureSpec, serializeFigureSpecToSvg } from './figure-spec';
+import type { FigureSpec } from './figure-spec';
 import { sanitizeOptions, parseQuestionType } from './ai/schema';
 import type { QuestionOption } from './ai/schema';
 
@@ -19,6 +21,7 @@ export interface ParsedQuestionPackage {
     knowledgePoints: string[];
     subject?: string;
     hasFigure?: boolean;
+    figureSpec?: FigureSpec | null;
     figureSvg?: string | null;
     options?: QuestionOption[] | null;
 }
@@ -103,6 +106,10 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         raw.difficulty ||
         raw.paperLevel ||
         raw.level ||
+        raw.figureSpec ||
+        raw.figureGraph ||
+        raw.figureData ||
+        raw.diagram ||
         raw.figureSvg ||
         raw.options
     );
@@ -111,10 +118,21 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         return null;
     }
 
-    // 题目配图 SVG
-    const rawFigureSvg = raw.figureSvg ?? raw.svg ?? raw.figure;
-    const figureSvg = typeof rawFigureSvg === "string" ? sanitizeFigureSvg(rawFigureSvg) : null;
-    const hasFigure = raw.hasFigure === true || Boolean(figureSvg);
+    // 结构化 2D 图结构（优先）与兼容 SVG 配图
+    const rawFigureSpec =
+        raw.figureSpec ??
+        raw.figureGraph ??
+        raw.figureData ??
+        raw.diagram ??
+        (raw.figure && typeof raw.figure === "object" ? raw.figure : null);
+    const figureSpec = parseFigureSpec(rawFigureSpec);
+
+    const rawFigureSvg = raw.figureSvg ?? raw.svg ?? (typeof raw.figure === "string" ? raw.figure : null);
+    let figureSvg = typeof rawFigureSvg === "string" ? sanitizeFigureSvg(rawFigureSvg) : null;
+    if (!figureSvg && figureSpec) {
+        figureSvg = serializeFigureSpecToSvg(figureSpec);
+    }
+    const hasFigure = raw.hasFigure === true || Boolean(figureSvg) || Boolean(figureSpec);
 
     // 选项结构
     const options = sanitizeOptions(raw.options);
@@ -157,6 +175,7 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         knowledgePoints,
         subject: typeof raw.subject === "string" ? raw.subject.trim() : "数学",
         hasFigure,
+        ...(figureSpec ? { figureSpec } : {}),
         figureSvg,
         options,
     };

@@ -7,10 +7,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Save, Loader2, Eye, Edit3, PenLine, RotateCcw } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { FormulaEditor } from "@/components/formula-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { TagInput } from "@/components/tag-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
+import { isCursorInsideMath } from "@/lib/latex-to-svg-text";
 
 interface DirectTextEditorProps {
     onSubmit: (data: {
@@ -199,13 +201,25 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                                 )}
                             </div>
                         ) : (
-                            <Textarea
-                                value={field.value}
-                                onChange={(e) => field.setter(e.target.value)}
-                                onKeyDown={handleKeyDown}
-                                placeholder={field.placeholder}
-                                className={`font-mono text-sm resize-y ${field.minHeight}`}
-                            />
+                            <div className="space-y-1.5">
+                                <FormulaEditor
+                                    mode="latex"
+                                    onInsert={(snippet) => {
+                                        const wrapped =
+                                            snippet.startsWith("$") || isCursorInsideMath(field.value, field.value.length)
+                                                ? snippet
+                                                : `$${snippet.trim()}$`;
+                                        field.setter(field.value + wrapped);
+                                    }}
+                                />
+                                <Textarea
+                                    value={field.value}
+                                    onChange={(e) => field.setter(e.target.value)}
+                                    onKeyDown={handleKeyDown}
+                                    placeholder={field.placeholder}
+                                    className={`font-mono text-sm resize-y ${field.minHeight}`}
+                                />
+                            </div>
                         )}
                     </div>
                 ))}

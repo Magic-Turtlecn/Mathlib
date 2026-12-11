@@ -3,6 +3,16 @@
 本文件记录各正式版的改动，由 `scripts/changelog.sh` 根据提交信息生成，请勿手动编辑。
 预览版的改动见 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases)，并归入其后的正式版。
 
+## [1.2.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.2.0) - 2026-12-11
+
+### ✨ 新功能
+- 升级 2D 平面图编辑器支持坐标系、曲线与智能几何吸附
+- 题包预览弹窗支持直接保存并一键录入题库
+- 优化知识点标准标签匹配、搜索排序与自定义标签章节挂载
+- 桌面端右键菜单支持编辑区剪切复制粘贴与文本复制
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v1.1.0...v1.2.0
+
 ## [1.1.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.1.0) - 2026-12-02
 
 ### ✨ 新功能

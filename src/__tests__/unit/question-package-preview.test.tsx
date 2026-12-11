@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 import { PackageBatchPanel } from '@/components/package-import/package-batch-panel';
 import { QuestionPackagePreviewDialog } from '@/components/package-import/question-package-preview-dialog';
+import { TextInputZone } from '@/components/text-input-zone';
 import type { ParsedQuestionPackage } from '@/lib/question-package-parser';
 
 const samplePackages: ParsedQuestionPackage[] = [
@@ -211,13 +212,13 @@ describe('题目高保真预览与编辑弹窗 (QuestionPackagePreviewDialog)', 
             textarea.dispatchEvent(new Event('change', { bubbles: true }));
         });
 
-        // 点击保存修改按钮
-        const saveBtn = Array.from(document.body.querySelectorAll('button')).find(
-            (b) => b.textContent?.includes('保存修改')
+        // 点击完成修改暂不录入按钮
+        const saveWithoutImportBtn = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.includes('完成修改暂不录入')
         );
-        expect(saveBtn).toBeTruthy();
+        expect(saveWithoutImportBtn).toBeTruthy();
         act(() => {
-            saveBtn?.click();
+            saveWithoutImportBtn?.click();
         });
 
         expect(onSave).toHaveBeenCalledWith(
@@ -226,5 +227,61 @@ describe('题目高保真预览与编辑弹窗 (QuestionPackagePreviewDialog)', 
                 questionText: '修改后的题干测试内容',
             })
         );
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('点击完成修改并录入后，将当前题录入题库并从一键录入列表中删除', async () => {
+        const onImportSingleFromPreview = vi.fn().mockResolvedValue(true);
+
+        await act(async () => {
+            root.render(
+                <LanguageProvider>
+                    <TextInputZone
+                        onSubmit={vi.fn()}
+                        onImportSingleFromPreview={onImportSingleFromPreview}
+                        isAnalyzing={false}
+                    />
+                </LanguageProvider>
+            );
+        });
+
+        const textarea = container.querySelector('textarea#question-text') as HTMLTextAreaElement;
+        act(() => {
+            const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLTextAreaElement.prototype,
+                'value'
+            )?.set;
+            setter?.call(textarea, JSON.stringify(samplePackages));
+            textarea.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        expect(container.textContent).toContain('第 1 题');
+        expect(container.textContent).toContain('第 2 题');
+
+        // 打开第 1 题预览编辑弹窗
+        const previewBtns = Array.from(container.querySelectorAll('button')).filter((b) =>
+            b.textContent?.includes('预览/编辑')
+        );
+        await act(async () => {
+            previewBtns[0]?.click();
+        });
+
+        const saveAndImportBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('完成修改并录入')
+        );
+        expect(saveAndImportBtn).toBeTruthy();
+
+        await act(async () => {
+            saveAndImportBtn?.click();
+        });
+
+        expect(onImportSingleFromPreview).toHaveBeenCalledWith(
+            expect.objectContaining({
+                questionText: samplePackages[0].questionText,
+            })
+        );
+        // 第 1 题已录入并从列表中移除，仅剩原第 2 题（此时成为单题面板）
+        expect(container.textContent).not.toContain('已知 $x + y = 3$');
+        expect(container.textContent).toContain('下列哪个是无理数');
     });
 });

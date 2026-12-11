@@ -31,6 +31,7 @@ interface TextInputZoneProps {
     onSubmit: (questionText: string) => Promise<void>;
     onDirectImportPackage?: (pkg: ParsedQuestionPackage) => Promise<void>;
     onDirectImportPackages?: (pkgs: ParsedQuestionPackage[]) => Promise<void>;
+    onImportSingleFromPreview?: (pkg: ParsedQuestionPackage) => Promise<boolean>;
     onReviewPackage?: (pkg: ParsedQuestionPackage) => void;
     isAnalyzing: boolean;
     defaultNotebookName?: string;
@@ -42,6 +43,7 @@ export function TextInputZone({
     onSubmit,
     onDirectImportPackage,
     onDirectImportPackages,
+    onImportSingleFromPreview,
     onReviewPackage,
     isAnalyzing,
     defaultNotebookName,
@@ -142,7 +144,7 @@ export function TextInputZone({
         [packages]
     );
 
-    // 从待录入列表中移除某题
+    // 从待录入列表中移除某题，并同步修正已取消勾选的索引偏移
     const handleRemovePackage = useCallback(
         (index: number) => {
             if (!packages) return;
@@ -150,7 +152,18 @@ export function TextInputZone({
             if (updated.length === 0) {
                 setQuestionText("");
                 setUnselectedIndices(new Set());
-            } else if (updated.length === 1) {
+                return;
+            }
+            setUnselectedIndices((prev) => {
+                if (prev.size === 0) return prev;
+                const next = new Set<number>();
+                for (const i of prev) {
+                    if (i < index) next.add(i);
+                    else if (i > index) next.add(i - 1);
+                }
+                return next;
+            });
+            if (updated.length === 1) {
                 setQuestionText(JSON.stringify(updated[0], null, 2));
             } else {
                 setQuestionText(JSON.stringify(updated, null, 2));
@@ -169,6 +182,26 @@ export function TextInputZone({
         },
         [customTags]
     );
+
+    // 预览弹窗内点击「完成修改并录入」：入库成功后从待录入列表中删除该题并关闭弹窗
+    const handleSaveAndImportFromPreview = async (
+        index: number,
+        updatedPackage: ParsedQuestionPackage
+    ): Promise<boolean> => {
+        const merged = applyCustomTags(updatedPackage);
+        let ok = false;
+        if (onImportSingleFromPreview) {
+            ok = await onImportSingleFromPreview(merged);
+        } else if (onDirectImportPackage) {
+            await onDirectImportPackage(merged);
+            ok = true;
+        }
+        if (ok) {
+            handleRemovePackage(index);
+            setPreviewIndex(null);
+        }
+        return ok;
+    };
 
     // 单题直接入库
     const handleDirectImportSingle = async () => {
@@ -372,6 +405,7 @@ export function TextInputZone({
                         currentIndex={previewIndex}
                         totalCount={packages.length}
                         onSave={handleSavePackage}
+                        onSaveAndImport={handleSaveAndImportFromPreview}
                         onNavigate={(newIdx) => setPreviewIndex(newIdx)}
                         isSelected={selectedIndices.has(previewIndex)}
                         onToggleSelect={handleToggleSelect}

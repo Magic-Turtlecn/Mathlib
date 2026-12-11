@@ -148,6 +148,46 @@ function HomeContent() {
         }
     };
 
+    const handleImportSingleFromPreview = async (pkg: ParsedQuestionPackage): Promise<boolean> => {
+        flow.setAnalysisStep('saving');
+        try {
+            const res = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
+                questionText: pkg.questionText,
+                questionType: pkg.questionType || "solution",
+                answerText: pkg.answerText,
+                analysis: pkg.analysis,
+                wrongAnswerText: null,
+                mistakeAnalysis: null,
+                mistakeStatus: "unknown",
+                knowledgePoints: pkg.knowledgePoints,
+                gradeSemester: pkg.gradeSemester,
+                paperLevel: pkg.paperLevel,
+                difficultyStars: pkg.difficultyStars,
+                subjectId: targetNotebookId || undefined,
+                subjectName: pkg.subject || targetNotebook?.name,
+                originalImageUrl: "",
+                hasFigure: pkg.hasFigure,
+                figureSvg: pkg.figureSvg,
+                options: pkg.options,
+            });
+            if (res?.id) {
+                toast.success(res.duplicate ? t.importFlow.duplicate : (t.common.messages.saveSuccess || "已成功录入题库！"));
+                apiClient.get<Notebook[]>("/api/notebooks")
+                    .then(data => setNotebooks(data))
+                    .catch(() => {});
+                return true;
+            }
+            toast.error("录入题库失败，请重试");
+            return false;
+        } catch (err) {
+            frontendLogger.error('[Home]', 'Failed to import single package from preview', { error: err });
+            toast.error("录入题库失败，请重试");
+            return false;
+        } finally {
+            flow.setAnalysisStep('idle');
+        }
+    };
+
     const handleReviewPackage = (pkg: ParsedQuestionPackage): void => {
         flow.loadParsedData({
             questionText: pkg.questionText,
@@ -219,6 +259,7 @@ function HomeContent() {
                                     onSubmit={flow.submitText}
                                     onDirectImportPackage={handleDirectImportPackage}
                                     onDirectImportPackages={handleDirectImportPackages}
+                                    onImportSingleFromPreview={handleImportSingleFromPreview}
                                     onReviewPackage={handleReviewPackage}
                                     isAnalyzing={flow.isBusy}
                                     defaultNotebookName={targetNotebook?.name}

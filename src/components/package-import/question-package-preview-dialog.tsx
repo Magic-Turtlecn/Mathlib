@@ -58,6 +58,7 @@ interface QuestionPackagePreviewDialogProps {
     currentIndex: number;
     totalCount: number;
     onSave: (index: number, updatedPackage: ParsedQuestionPackage) => void;
+    onSaveAndImport?: (index: number, updatedPackage: ParsedQuestionPackage) => Promise<boolean | void> | boolean | void;
     onNavigate?: (newIndex: number) => void;
     isSelected?: boolean;
     onToggleSelect?: (index: number) => void;
@@ -79,6 +80,7 @@ export function QuestionPackagePreviewDialog({
     currentIndex,
     totalCount,
     onSave,
+    onSaveAndImport,
     onNavigate,
     isSelected = true,
     onToggleSelect,
@@ -87,6 +89,7 @@ export function QuestionPackagePreviewDialog({
     const [activeTab, setActiveTab] = useState<"preview" | "edit">("preview");
     const [draft, setDraft] = useState<ParsedQuestionPackage>(() => ({ ...packageData }));
     const [isDirty, setIsDirty] = useState(false);
+    const [isImporting, setIsImporting] = useState(false);
     const [showFigureEditor, setShowFigureEditor] = useState(() =>
         Boolean(packageData.figureSpec || packageData.figureSvg)
     );
@@ -111,18 +114,43 @@ export function QuestionPackagePreviewDialog({
         });
     };
 
-    const handleSave = () => {
-        if (!draft) return;
+    const handleSaveWithoutImport = () => {
+        if (isImporting) return;
+        if (isDirty && draft) {
+            onSave(currentIndex, draft);
+            setIsDirty(false);
+            toast.success(
+                t.packageImport?.saveSuccess?.replace("{index}", String(currentIndex + 1)) ||
+                    `已保存第 ${currentIndex + 1} 题修改`
+            );
+        }
+        onClose();
+    };
+
+    const handleSaveAndImport = async () => {
+        if (!draft || isImporting) return;
+        if (onSaveAndImport) {
+            setIsImporting(true);
+            try {
+                if (isDirty) {
+                    onSave(currentIndex, draft);
+                }
+                const result = await onSaveAndImport(currentIndex, draft);
+                if (result !== false) {
+                    setIsDirty(false);
+                }
+            } finally {
+                setIsImporting(false);
+            }
+            return;
+        }
         onSave(currentIndex, draft);
         setIsDirty(false);
-        toast.success(
-            t.packageImport?.saveSuccess?.replace("{index}", String(currentIndex + 1)) ||
-                `已保存第 ${currentIndex + 1} 题修改`
-        );
+        onClose();
     };
 
     const handleNavigate = (newIndex: number) => {
-        if (newIndex < 0 || newIndex >= totalCount) return;
+        if (isImporting || newIndex < 0 || newIndex >= totalCount) return;
         if (isDirty && draft) {
             onSave(currentIndex, draft);
             setIsDirty(false);
@@ -131,6 +159,7 @@ export function QuestionPackagePreviewDialog({
     };
 
     const handleClose = () => {
+        if (isImporting) return;
         if (isDirty && draft) {
             onSave(currentIndex, draft);
         }
@@ -164,7 +193,7 @@ export function QuestionPackagePreviewDialog({
 
     return (
         <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-            <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+            <DialogContent className="w-[95vw] max-w-6xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
                 {/* 顶栏标题与模式切换 */}
                 <DialogHeader className="px-6 py-4 border-b flex-shrink-0 bg-muted/20">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -639,25 +668,28 @@ export function QuestionPackagePreviewDialog({
                         )}
                     </div>
 
-                    {/* 右侧：保存修改与关闭 */}
+                    {/* 右侧：完成修改暂不录入 / 完成修改并录入 */}
                     <div className="flex items-center gap-2">
-                        <Button
-                            variant="default"
-                            size="sm"
-                            onClick={handleSave}
-                            disabled={!isDirty}
-                            className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5"
-                        >
-                            <Check className="h-3.5 w-3.5" />
-                            {t.packageImport?.saveChanges || "保存修改"}
-                        </Button>
                         <Button
                             variant="outline"
                             size="sm"
-                            onClick={handleClose}
+                            onClick={handleSaveWithoutImport}
+                            disabled={isImporting}
                             className="h-8 text-xs"
                         >
-                            {t.packageImport?.close || "完成关闭"}
+                            {t.packageImport?.saveWithoutImport || "完成修改暂不录入"}
+                        </Button>
+                        <Button
+                            variant="default"
+                            size="sm"
+                            onClick={handleSaveAndImport}
+                            disabled={isImporting}
+                            className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5"
+                        >
+                            <Check className="h-3.5 w-3.5" />
+                            {isImporting
+                                ? t.packageImport?.importingSingle || "正在录入..."
+                                : t.packageImport?.saveAndImport || "完成修改并录入"}
                         </Button>
                     </div>
                 </div>

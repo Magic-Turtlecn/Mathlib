@@ -52,6 +52,37 @@ export interface FigureArc {
     startAngle: number;
     endAngle: number;
     style?: 'solid' | 'dashed';
+    /** 是否绘制为直角方形标记 ┐（边长为 r） */
+    rightAngle?: boolean;
+}
+
+export interface FigureAxes {
+    /** 原点在画布中的 X 坐标 */
+    originX: number;
+    /** 原点在画布中的 Y 坐标 */
+    originY: number;
+    /** 单位长度（像素/单位，默认 20） */
+    step?: number;
+    /** X 轴负半轴/最小刻度（如 -5 或 0） */
+    xMin: number;
+    /** X 轴正半轴/最大刻度（如 5） */
+    xMax: number;
+    /** Y 轴负半轴/最小刻度（如 -4 或 0） */
+    yMin: number;
+    /** Y 轴正半轴/最大刻度（如 4） */
+    yMax: number;
+    /** 是否显示刻度短线（默认 true） */
+    showTicks?: boolean;
+    /** 是否显示刻度数字（默认 true） */
+    showTickLabels?: boolean;
+    /** 是否显示单位网格线（默认 false） */
+    showGrid?: boolean;
+    /** X 轴名称（默认 'x'） */
+    xLabel?: string;
+    /** Y 轴名称（默认 'y'） */
+    yLabel?: string;
+    /** 原点名称（默认 'O'） */
+    originLabel?: string;
 }
 
 export interface FigureCurvePoint {
@@ -80,6 +111,7 @@ export interface FigureLabel {
 export interface FigureSpec {
     width?: number;
     height?: number;
+    axes?: FigureAxes | null;
     points: FigurePoint[];
     segments: FigureSegment[];
     circles: FigureCircle[];
@@ -95,12 +127,65 @@ export function createEmptyFigureSpec(
     return {
         width,
         height,
+        axes: null,
         points: [],
         segments: [],
         circles: [],
         arcs: [],
         curves: [],
         labels: [],
+    };
+}
+
+/**
+ * 创建居中或第一象限的默认平面直角坐标系配置
+ */
+export function createDefaultFigureAxes(
+    width: number = DEFAULT_FIGURE_WIDTH,
+    height: number = DEFAULT_FIGURE_HEIGHT,
+    preset: 'full' | 'first-quadrant' = 'full'
+): FigureAxes {
+    const step = 20;
+    if (preset === 'first-quadrant') {
+        const originX = Math.max(36, Math.round((width * 0.16) / step) * step);
+        const originY = Math.min(height - 32, Math.round((height * 0.82) / step) * step);
+        const xMax = Math.max(3, Math.floor((width - originX - 24) / step));
+        const yMax = Math.max(3, Math.floor((originY - 24) / step));
+        return {
+            originX,
+            originY,
+            step,
+            xMin: 0,
+            xMax,
+            yMin: 0,
+            yMax,
+            showTicks: true,
+            showTickLabels: true,
+            showGrid: false,
+            xLabel: 'x',
+            yLabel: 'y',
+            originLabel: 'O',
+        };
+    }
+
+    const originX = Math.round(width / 2 / step) * step;
+    const originY = Math.round(height / 2 / step) * step;
+    const halfX = Math.max(2, Math.floor((Math.min(originX, width - originX) - 20) / step));
+    const halfY = Math.max(2, Math.floor((Math.min(originY, height - originY) - 20) / step));
+    return {
+        originX,
+        originY,
+        step,
+        xMin: -halfX,
+        xMax: halfX,
+        yMin: -halfY,
+        yMax: halfY,
+        showTicks: true,
+        showTickLabels: true,
+        showGrid: false,
+        xLabel: 'x',
+        yLabel: 'y',
+        originLabel: 'O',
     };
 }
 
@@ -135,6 +220,200 @@ export function computePointAtLengthAndAngle(
     return {
         x: roundCoord(origin.x + length * Math.cos(rad)),
         y: roundCoord(origin.y - length * Math.sin(rad)),
+    };
+}
+
+export interface AngleAnnotationResult {
+    ok: true;
+    isRightAngle: boolean;
+    angleDeg: number;
+    arc: FigureArc;
+    label: FigureLabel | null;
+}
+
+export interface AngleAnnotationFailure {
+    ok: false;
+    reason: 'missing-point' | 'parallel' | 'collinear' | 'degenerate' | 'out-of-bounds';
+}
+
+/**
+ * 根据两条线段及其点击位置，自动计算交点/公共顶点、夹角或直角（±1.5° 内自动识别为直角），
+ * 返回可直接写入 FigureSpec 的角弧/直角方形标记与度数文本标注。
+ */
+export function computeAngleAnnotationFromSegments(
+    segA: FigureSegment,
+    segB: FigureSegment,
+    pointMap: Map<string, FigurePoint>,
+    options?: {
+        clickA?: { x: number; y: number };
+        clickB?: { x: number; y: number };
+        width?: number;
+        height?: number;
+        existingPoints?: FigurePoint[];
+        unbounded?: boolean;
+    }
+): AngleAnnotationResult | AngleAnnotationFailure {
+    const pA1 = pointMap.get(segA.from);
+    const pA2 = pointMap.get(segA.to);
+    const pB1 = pointMap.get(segB.from);
+    const pB2 = pointMap.get(segB.to);
+    if (!pA1 || !pA2 || !pB1 || !pB2) {
+        return { ok: false, reason: 'missing-point' };
+    }
+
+    const width = options?.width ?? DEFAULT_FIGURE_WIDTH;
+    const height = options?.height ?? DEFAULT_FIGURE_HEIGHT;
+
+    let cx = 0;
+    let cy = 0;
+    let centerId: string | undefined;
+    let rayA: { dx: number; dy: number } | null = null;
+    let rayB: { dx: number; dy: number } | null = null;
+
+    // 1. 优先检查是否共享端点（如 AB 与 BC 共享顶点 B）
+    const sharedFromFrom = segA.from === segB.from && segA.to !== segB.to;
+    const sharedFromTo = segA.from === segB.to && segA.to !== segB.from;
+    const sharedToFrom = segA.to === segB.from && segA.from !== segB.to;
+    const sharedToTo = segA.to === segB.to && segA.from !== segB.from;
+
+    if (sharedFromFrom || sharedFromTo || sharedToFrom || sharedToTo) {
+        const vertex = sharedFromFrom || sharedFromTo ? pA1 : pA2;
+        const otherA = sharedFromFrom || sharedFromTo ? pA2 : pA1;
+        const otherB = sharedFromFrom || sharedToFrom ? pB2 : pB1;
+        cx = vertex.x;
+        cy = vertex.y;
+        centerId = vertex.id;
+        rayA = { dx: otherA.x - cx, dy: otherA.y - cy };
+        rayB = { dx: otherB.x - cx, dy: otherB.y - cy };
+    } else {
+        // 2. 非共享端点：求两直线交点，并根据点击位置选择射线方向（支持 T 形垂线与 X 形交叉线）
+        const adx = pA2.x - pA1.x;
+        const ady = pA2.y - pA1.y;
+        const bdx = pB2.x - pB1.x;
+        const bdy = pB2.y - pB1.y;
+        const denom = adx * bdy - ady * bdx;
+        if (Math.abs(denom) < 1e-6) {
+            return { ok: false, reason: 'parallel' };
+        }
+
+        const dx = pB1.x - pA1.x;
+        const dy = pB1.y - pA1.y;
+        const t = (dx * bdy - dy * bdx) / denom;
+        const u = (dx * ady - dy * adx) / denom;
+        cx = roundCoord(pA1.x + t * adx);
+        cy = roundCoord(pA1.y + t * ady);
+
+        if (options?.unbounded) {
+            if (Math.abs(cx) > 10000 || Math.abs(cy) > 10000) {
+                return { ok: false, reason: 'out-of-bounds' };
+            }
+        } else if (cx < -60 || cx > width + 60 || cy < -60 || cy > height + 60) {
+            return { ok: false, reason: 'out-of-bounds' };
+        }
+
+        const existingPts = options?.existingPoints ?? Array.from(pointMap.values());
+        for (const pt of existingPts) {
+            if (Math.hypot(pt.x - cx, pt.y - cy) <= 2.5) {
+                cx = pt.x;
+                cy = pt.y;
+                centerId = pt.id;
+                break;
+            }
+        }
+
+        const pickRay = (
+            p1: FigurePoint,
+            p2: FigurePoint,
+            param: number,
+            click?: { x: number; y: number }
+        ): { dx: number; dy: number } => {
+            if (param <= 0.03) return { dx: p2.x - cx, dy: p2.y - cy };
+            if (param >= 0.97) return { dx: p1.x - cx, dy: p1.y - cy };
+            if (click) {
+                const sdx = p2.x - p1.x;
+                const sdy = p2.y - p1.y;
+                const len2 = sdx * sdx + sdy * sdy;
+                if (len2 > 1e-6) {
+                    const tClick = ((click.x - p1.x) * sdx + (click.y - p1.y) * sdy) / len2;
+                    if (tClick < param) {
+                        return { dx: p1.x - cx, dy: p1.y - cy };
+                    }
+                }
+            }
+            return { dx: p2.x - cx, dy: p2.y - cy };
+        };
+
+        rayA = pickRay(pA1, pA2, t, options?.clickA);
+        rayB = pickRay(pB1, pB2, u, options?.clickB);
+    }
+
+    const lenA = Math.hypot(rayA.dx, rayA.dy);
+    const lenB = Math.hypot(rayB.dx, rayB.dy);
+    if (lenA < 1e-3 || lenB < 1e-3) {
+        return { ok: false, reason: 'degenerate' };
+    }
+
+    const normSvgDeg = (dx: number, dy: number) => ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    const degA = normSvgDeg(rayA.dx, rayA.dy);
+    const degB = normSvgDeg(rayB.dx, rayB.dy);
+    const cwDiff = ((degB - degA) % 360 + 360) % 360;
+
+    if (cwDiff < 1 || cwDiff > 359 || Math.abs(cwDiff - 180) < 1) {
+        return { ok: false, reason: 'collinear' };
+    }
+
+    const startAngle = roundCoord(cwDiff <= 180 ? degA : degB);
+    const endAngle = roundCoord(cwDiff <= 180 ? degB : degA);
+    const angleDeg = cwDiff <= 180 ? cwDiff : 360 - cwDiff;
+    const isRightAngle = Math.abs(angleDeg - 90) <= 1.5;
+
+    const buildAngleLabel = (text: string, labelDist: number): FigureLabel => {
+        const bisectorRad = (((startAngle + angleDeg / 2) % 360) * Math.PI) / 180;
+        const lx = roundCoord(Math.max(12, Math.min(width - 12, cx + labelDist * Math.cos(bisectorRad))));
+        const ly = roundCoord(Math.max(14, Math.min(height - 6, cy + labelDist * Math.sin(bisectorRad) + 4)));
+        return {
+            text,
+            x: lx,
+            y: ly,
+            fontSize: 13,
+        };
+    };
+
+    if (isRightAngle) {
+        const size = roundCoord(Math.min(14, Math.max(8, Math.min(lenA, lenB) * 0.35)));
+        return {
+            ok: true,
+            isRightAngle: true,
+            angleDeg: 90,
+            arc: {
+                ...(centerId ? { center: centerId } : { cx, cy }),
+                r: size,
+                startAngle,
+                endAngle,
+                style: 'solid',
+                rightAngle: true,
+            },
+            label: buildAngleLabel('90°', size * Math.SQRT2 + 12),
+        };
+    }
+
+    const r = roundCoord(Math.min(26, Math.max(12, Math.min(lenA, lenB) * 0.28)));
+    const roundedInt = Math.round(angleDeg);
+    const displayDeg = Math.abs(angleDeg - roundedInt) <= 0.2 ? roundedInt : roundCoord(angleDeg);
+
+    return {
+        ok: true,
+        isRightAngle: false,
+        angleDeg: roundCoord(angleDeg),
+        arc: {
+            ...(centerId ? { center: centerId } : { cx, cy }),
+            r,
+            startAngle,
+            endAngle,
+            style: 'solid',
+            rightAngle: false,
+        },
+        label: buildAngleLabel(`${displayDeg}°`, r + 13),
     };
 }
 
@@ -203,7 +482,7 @@ function toFiniteNumber(value: unknown): number | undefined {
 
 function clampSize(value: unknown, fallback: number): number {
     const num = toFiniteNumber(value);
-    if (num === undefined || num < 60 || num > 1200) return fallback;
+    if (num === undefined || num < 60 || num > 4000) return fallback;
     return roundCoord(num);
 }
 
@@ -312,6 +591,42 @@ function normalizeStyle(rawStyle: unknown, dashedFlag?: unknown): 'solid' | 'das
     return 'solid';
 }
 
+function normalizeAxes(raw: unknown): FigureAxes | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const originX = toFiniteNumber(obj.originX ?? obj.ox ?? obj.x);
+    const originY = toFiniteNumber(obj.originY ?? obj.oy ?? obj.y);
+    if (originX === undefined || originY === undefined) return null;
+
+    const rawStep = toFiniteNumber(obj.step);
+    const step = rawStep !== undefined ? Math.max(8, Math.min(80, roundCoord(rawStep))) : 20;
+    const rawXMin = toFiniteNumber(obj.xMin);
+    const rawXMax = toFiniteNumber(obj.xMax);
+    const rawYMin = toFiniteNumber(obj.yMin);
+    const rawYMax = toFiniteNumber(obj.yMax);
+
+    const xMin = rawXMin !== undefined ? Math.min(0, Math.round(rawXMin)) : -5;
+    const xMax = rawXMax !== undefined ? Math.max(1, Math.round(rawXMax)) : 5;
+    const yMin = rawYMin !== undefined ? Math.min(0, Math.round(rawYMin)) : -4;
+    const yMax = rawYMax !== undefined ? Math.max(1, Math.round(rawYMax)) : 4;
+
+    return {
+        originX: roundCoord(originX),
+        originY: roundCoord(originY),
+        step,
+        xMin,
+        xMax,
+        yMin,
+        yMax,
+        showTicks: obj.showTicks !== false,
+        showTickLabels: obj.showTickLabels !== false,
+        showGrid: obj.showGrid === true,
+        xLabel: typeof obj.xLabel === 'string' ? obj.xLabel : 'x',
+        yLabel: typeof obj.yLabel === 'string' ? obj.yLabel : 'y',
+        originLabel: typeof obj.originLabel === 'string' ? obj.originLabel : 'O',
+    };
+}
+
 /**
  * 容错解析外部 AI 输出的结构化图描述对象
  */
@@ -321,6 +636,7 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
 
     const width = clampSize(obj.width ?? obj.w, DEFAULT_FIGURE_WIDTH);
     const height = clampSize(obj.height ?? obj.h, DEFAULT_FIGURE_HEIGHT);
+    const axes = normalizeAxes(obj.axes ?? obj.coordinateSystem);
 
     const points: FigurePoint[] = [];
     const seenPointIds = new Set<string>();
@@ -435,6 +751,7 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
                 endAngle: roundCoord(endAngle),
                 style: normalizeStyle(a.style ?? a.type, a.dashed),
             };
+            if (a.rightAngle === true) arc.rightAngle = true;
             if (center) arc.center = center;
             if (cx !== undefined && cy !== undefined) {
                 arc.cx = roundCoord(cx);
@@ -511,6 +828,7 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
     }
 
     if (
+        !axes &&
         points.length === 0 &&
         segments.length === 0 &&
         circles.length === 0 &&
@@ -521,7 +839,7 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
         return null;
     }
 
-    return { width, height, points, segments, circles, arcs, curves, labels };
+    return { width, height, ...(axes ? { axes } : {}), points, segments, circles, arcs, curves, labels };
 }
 
 export function resolveCircleCenter(
@@ -575,6 +893,174 @@ export function buildArcPathD(
     return `M ${x1} ${y1} A ${roundCoord(r)} ${roundCoord(r)} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
 
+/**
+ * 绘制直角方形标记 ┐（边长为 r，从 startAngle 到 endAngle 两边形成拐角）
+ */
+export function buildRightAnglePathD(
+    cx: number,
+    cy: number,
+    r: number,
+    startAngleDeg: number,
+    endAngleDeg: number
+): string | null {
+    const delta = ((endAngleDeg - startAngleDeg) % 360 + 360) % 360;
+    if (delta === 0) return null;
+    const startRad = (startAngleDeg * Math.PI) / 180;
+    const endRad = (endAngleDeg * Math.PI) / 180;
+    const ux1 = Math.cos(startRad);
+    const uy1 = Math.sin(startRad);
+    const ux2 = Math.cos(endRad);
+    const uy2 = Math.sin(endRad);
+    const x1 = roundCoord(cx + r * ux1);
+    const y1 = roundCoord(cy + r * uy1);
+    const cornerX = roundCoord(cx + r * (ux1 + ux2));
+    const cornerY = roundCoord(cy + r * (uy1 + uy2));
+    const x2 = roundCoord(cx + r * ux2);
+    const y2 = roundCoord(cy + r * uy2);
+    return `M ${x1} ${y1} L ${cornerX} ${cornerY} L ${x2} ${y2}`;
+}
+
+export interface ComputedAxesPrimitives {
+    xAxis: { x1: number; y1: number; x2: number; y2: number };
+    yAxis: { x1: number; y1: number; x2: number; y2: number };
+    gridLines: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+    ticks: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+    tickLabels: Array<{ text: string; x: number; y: number; anchor: 'middle' | 'end' }>;
+    axisLabels: Array<{ text: string; x: number; y: number; italic?: boolean }>;
+}
+
+/**
+ * 计算直角坐标系的线段、刻度与标注位置（供画布预览与 SVG 序列化共享，保证所见即所得）
+ */
+export function computeAxesPrimitives(
+    axes: FigureAxes,
+    width: number = DEFAULT_FIGURE_WIDTH,
+    height: number = DEFAULT_FIGURE_HEIGHT,
+    options?: { unbounded?: boolean }
+): ComputedAxesPrimitives {
+    const step = Math.max(8, Math.min(80, axes.step ?? 20));
+    const ox = axes.originX;
+    const oy = axes.originY;
+    const xMin = Math.min(0, Math.round(axes.xMin));
+    const xMax = Math.max(1, Math.round(axes.xMax));
+    const yMin = Math.min(0, Math.round(axes.yMin));
+    const yMax = Math.max(1, Math.round(axes.yMax));
+    const unbounded = options?.unbounded === true;
+
+    const rawXLeft = ox + xMin * step - (xMin < 0 ? 12 : 8);
+    const rawXRight = ox + xMax * step + 14;
+    const rawYBottom = oy - yMin * step + (yMin < 0 ? 12 : 8);
+    const rawYTop = oy - yMax * step - 14;
+
+    const xLeft = roundCoord(unbounded ? rawXLeft : Math.max(8, rawXLeft));
+    const xRight = roundCoord(unbounded ? rawXRight : Math.min(width - 8, rawXRight));
+    const yBottom = roundCoord(unbounded ? rawYBottom : Math.min(height - 8, rawYBottom));
+    const yTop = roundCoord(unbounded ? rawYTop : Math.max(8, rawYTop));
+
+    const gridLines: ComputedAxesPrimitives['gridLines'] = [];
+    if (axes.showGrid) {
+        const rawGx1 = ox + xMin * step;
+        const rawGx2 = ox + xMax * step;
+        const rawGyTop = oy - yMax * step;
+        const rawGyBot = oy - yMin * step;
+        const gx1 = roundCoord(unbounded ? rawGx1 : Math.max(8, rawGx1));
+        const gx2 = roundCoord(unbounded ? rawGx2 : Math.min(width - 14, rawGx2));
+        const gyTop = roundCoord(unbounded ? rawGyTop : Math.max(14, rawGyTop));
+        const gyBot = roundCoord(unbounded ? rawGyBot : Math.min(height - 8, rawGyBot));
+        for (let kx = xMin; kx <= xMax; kx++) {
+            if (kx === 0) continue;
+            const px = roundCoord(ox + kx * step);
+            if (unbounded || (px >= 8 && px <= width - 8)) {
+                gridLines.push({ x1: px, y1: gyTop, x2: px, y2: gyBot });
+            }
+        }
+        for (let ky = yMin; ky <= yMax; ky++) {
+            if (ky === 0) continue;
+            const py = roundCoord(oy - ky * step);
+            if (unbounded || (py >= 8 && py <= height - 8)) {
+                gridLines.push({ x1: gx1, y1: py, x2: gx2, y2: py });
+            }
+        }
+    }
+
+    const ticks: ComputedAxesPrimitives['ticks'] = [];
+    const tickLabels: ComputedAxesPrimitives['tickLabels'] = [];
+    const showTicks = axes.showTicks !== false;
+    const showTickLabels = axes.showTickLabels !== false;
+
+    for (let kx = xMin; kx <= xMax; kx++) {
+        if (kx === 0) continue;
+        const px = roundCoord(ox + kx * step);
+        if (px <= xLeft + 4 || px >= xRight - 10) continue;
+        if (showTicks) {
+            ticks.push({ x1: px, y1: roundCoord(oy - 3), x2: px, y2: roundCoord(oy + 3) });
+        }
+        if (showTickLabels) {
+            tickLabels.push({
+                text: String(kx),
+                x: px,
+                y: roundCoord(unbounded ? oy + 14 : Math.min(height - 4, oy + 14)),
+                anchor: 'middle',
+            });
+        }
+    }
+
+    for (let ky = yMin; ky <= yMax; ky++) {
+        if (ky === 0) continue;
+        const py = roundCoord(oy - ky * step);
+        if (py <= yTop + 10 || py >= yBottom - 4) continue;
+        if (showTicks) {
+            ticks.push({ x1: roundCoord(ox - 3), y1: py, x2: roundCoord(ox + 3), y2: py });
+        }
+        if (showTickLabels) {
+            tickLabels.push({
+                text: String(ky),
+                x: roundCoord(unbounded ? ox - 6 : Math.max(14, ox - 6)),
+                y: roundCoord(py + 3.5),
+                anchor: 'end',
+            });
+        }
+    }
+
+    const axisLabels: ComputedAxesPrimitives['axisLabels'] = [];
+    const xLabelText = (axes.xLabel ?? 'x').trim();
+    const yLabelText = (axes.yLabel ?? 'y').trim();
+    const originLabelText = (axes.originLabel ?? 'O').trim();
+    if (xLabelText) {
+        axisLabels.push({
+            text: xLabelText,
+            x: roundCoord(unbounded ? xRight + 2 : Math.min(width - 8, xRight + 2)),
+            y: roundCoord(oy - 7),
+            italic: true,
+        });
+    }
+    if (yLabelText) {
+        axisLabels.push({
+            text: yLabelText,
+            x: roundCoord(ox + 9),
+            y: roundCoord(unbounded ? yTop + 5 : Math.max(12, yTop + 5)),
+            italic: true,
+        });
+    }
+    if (originLabelText) {
+        axisLabels.push({
+            text: originLabelText,
+            x: roundCoord(unbounded ? ox - 10 : Math.max(10, ox - 10)),
+            y: roundCoord(unbounded ? oy + 14 : Math.min(height - 4, oy + 14)),
+            italic: true,
+        });
+    }
+
+    return {
+        xAxis: { x1: xLeft, y1: roundCoord(oy), x2: xRight, y2: roundCoord(oy) },
+        yAxis: { x1: roundCoord(ox), y1: yBottom, x2: roundCoord(ox), y2: yTop },
+        gridLines,
+        ticks,
+        tickLabels,
+        axisLabels,
+    };
+}
+
 export function buildCurvePathD(curve: FigureCurve): string | null {
     const pts = curve.points;
     if (!pts || pts.length < 2) return null;
@@ -603,6 +1089,304 @@ export function buildCurvePathD(curve: FigureCurve): string | null {
     return parts.join(' ');
 }
 
+export interface NormalizeFigureBoundsOptions {
+    /** 包围盒四周留白（默认 24） */
+    padding?: number;
+    /** 为 true 时紧贴图形内容重算宽高并平移；为 false 时仅在有元素超出 [0, width]×[0, height] 时扩展/平移 */
+    tight?: boolean;
+    /** 是否将过大或过小的图形等比缩放到与题干协调的标准配图尺度（默认 true） */
+    rescale?: boolean;
+}
+
+const STANDARD_MAX_CONTENT_WIDTH = 380;
+const STANDARD_MAX_CONTENT_HEIGHT = 260;
+const STANDARD_MIN_TARGET_EXTENT = 240;
+
+/**
+ * 规范化 FigureSpec 的画布尺寸与坐标边界，确保所有可见区域绘制的元素都能完整落入导出 SVG 的 viewBox 内，
+ * 并在图形过大或过小时等比对齐到与题干文字协调的标准配图尺度，同时不会无故修改已在画布边界内的既有图形。
+ */
+export function normalizeFigureSpecBounds(
+    spec: FigureSpec,
+    options?: NormalizeFigureBoundsOptions
+): FigureSpec {
+    const padding = options?.padding ?? 24;
+    const tight = options?.tight === true;
+    const rescale = options?.rescale !== false;
+    const width = clampSize(spec.width, DEFAULT_FIGURE_WIDTH);
+    const height = clampSize(spec.height, DEFAULT_FIGURE_HEIGHT);
+
+    const pointMap = new Map<string, FigurePoint>();
+    for (const p of spec.points) {
+        if (p.id.trim()) pointMap.set(p.id.trim(), p);
+    }
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let hasOutOfBounds = false;
+
+    const expand = (x0: number, y0: number, x1: number, y1: number) => {
+        if (x0 < minX) minX = x0;
+        if (y0 < minY) minY = y0;
+        if (x1 > maxX) maxX = x1;
+        if (y1 > maxY) maxY = y1;
+    };
+
+    for (const pt of spec.points) {
+        const displayLabel = pt.label !== undefined ? pt.label : pt.id;
+        const trimmedLabel = displayLabel.trim();
+        let lx0 = pt.x - 4;
+        let lx1 = pt.x + 4;
+        let ly0 = pt.y - 4;
+        let ly1 = pt.y + 4;
+
+        if (pt.x < 0 || pt.x > width || pt.y < 0 || pt.y > height) {
+            hasOutOfBounds = true;
+        }
+
+        if (trimmedLabel) {
+            const offset = computeAutoPointLabelOffset(pt, pointMap, spec.segments);
+            const lx = pt.x + offset.dx;
+            const ly = pt.y + offset.dy;
+            const halfW = Math.max(8, trimmedLabel.length * 5);
+            lx0 = Math.min(lx0, lx - halfW);
+            lx1 = Math.max(lx1, lx + halfW);
+            ly0 = Math.min(ly0, ly - 12);
+            ly1 = Math.max(ly1, ly + 4);
+
+            if (pt.labelDx !== undefined && pt.labelDy !== undefined) {
+                if (lx < 0 || lx > width || ly < 0 || ly > height) {
+                    hasOutOfBounds = true;
+                }
+            }
+        }
+        expand(lx0, ly0, lx1, ly1);
+    }
+
+    for (const c of spec.circles) {
+        const center = resolveCircleCenter(c, pointMap);
+        if (!center) continue;
+        const r = resolveCircleRadius(c, center, pointMap);
+        if (!r) continue;
+        expand(center.x - r - 2, center.y - r - 2, center.x + r + 2, center.y + r + 2);
+        if (center.x - r < 0 || center.x + r > width || center.y - r < 0 || center.y + r > height) {
+            hasOutOfBounds = true;
+        }
+    }
+
+    for (const a of spec.arcs) {
+        const center = resolveCircleCenter(a, pointMap);
+        if (!center) continue;
+        const r = resolveCircleRadius(a, center, pointMap);
+        if (!r) continue;
+        expand(center.x - r - 2, center.y - r - 2, center.x + r + 2, center.y + r + 2);
+        if (center.x - r < 0 || center.x + r > width || center.y - r < 0 || center.y + r > height) {
+            hasOutOfBounds = true;
+        }
+    }
+
+    for (const cv of spec.curves ?? []) {
+        for (const p of cv.points) {
+            expand(p.x - 4, p.y - 4, p.x + 4, p.y + 4);
+            if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) {
+                hasOutOfBounds = true;
+            }
+        }
+    }
+
+    for (const lbl of spec.labels) {
+        const text = lbl.text.trim();
+        if (!text) continue;
+        const fontSize = lbl.fontSize && lbl.fontSize > 0 ? lbl.fontSize : 14;
+        const estWidth = Math.max(14, text.length * fontSize * 0.65);
+        const anchor = lbl.anchor || 'middle';
+        const x0 = anchor === 'start' ? lbl.x : anchor === 'end' ? lbl.x - estWidth : lbl.x - estWidth / 2;
+        const x1 = anchor === 'start' ? lbl.x + estWidth : anchor === 'end' ? lbl.x : lbl.x + estWidth / 2;
+        expand(x0, lbl.y - fontSize, x1, lbl.y + 4);
+        if (lbl.x < 0 || lbl.x > width || lbl.y < 0 || lbl.y > height) {
+            hasOutOfBounds = true;
+        }
+    }
+
+    if (spec.axes) {
+        const prim = computeAxesPrimitives(spec.axes, width, height, { unbounded: true });
+        expand(
+            Math.min(prim.xAxis.x1, prim.yAxis.x1 - 18),
+            Math.min(prim.yAxis.y2 - 10, prim.xAxis.y1 - 12),
+            Math.max(prim.xAxis.x2 + 12, prim.yAxis.x2 + 18),
+            Math.max(prim.yAxis.y1 + 12, prim.xAxis.y1 + 18)
+        );
+        if (
+            spec.axes.originX < 0 ||
+            spec.axes.originX > width ||
+            spec.axes.originY < 0 ||
+            spec.axes.originY > height ||
+            prim.xAxis.x1 < 0 ||
+            prim.xAxis.x2 > width ||
+            prim.yAxis.y2 < 0 ||
+            prim.yAxis.y1 > height
+        ) {
+            hasOutOfBounds = true;
+        }
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+        return spec;
+    }
+
+    if (!tight && !hasOutOfBounds) {
+        return spec;
+    }
+
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const maxExtent = Math.max(contentW, contentH);
+
+    let scale = 1;
+    if (rescale) {
+        if (contentW > STANDARD_MAX_CONTENT_WIDTH || contentH > STANDARD_MAX_CONTENT_HEIGHT) {
+            scale = Math.min(STANDARD_MAX_CONTENT_WIDTH / contentW, STANDARD_MAX_CONTENT_HEIGHT / contentH);
+        } else if (tight && maxExtent < STANDARD_MIN_TARGET_EXTENT) {
+            scale = Math.min(
+                2.2,
+                STANDARD_MAX_CONTENT_WIDTH / contentW,
+                STANDARD_MAX_CONTENT_HEIGHT / contentH,
+                STANDARD_MIN_TARGET_EXTENT / maxExtent
+            );
+        }
+    }
+
+    if (scale !== 1) {
+        const tx = (val: number) => roundCoord(padding + (val - minX) * scale);
+        const ty = (val: number) => roundCoord(padding + (val - minY) * scale);
+        const nextWidth = clampSize(Math.ceil(contentW * scale + padding * 2), width);
+        const nextHeight = clampSize(Math.ceil(contentH * scale + padding * 2), height);
+
+        return {
+            ...spec,
+            width: nextWidth,
+            height: nextHeight,
+            axes: spec.axes
+                ? {
+                      ...spec.axes,
+                      originX: tx(spec.axes.originX),
+                      originY: ty(spec.axes.originY),
+                      step: Math.max(12, Math.min(48, roundCoord((spec.axes.step ?? 20) * scale))),
+                  }
+                : spec.axes,
+            points: spec.points.map((pt) => ({
+                ...pt,
+                x: tx(pt.x),
+                y: ty(pt.y),
+            })),
+            circles: spec.circles.map((c) => ({
+                ...c,
+                ...(typeof c.cx === 'number' ? { cx: tx(c.cx) } : {}),
+                ...(typeof c.cy === 'number' ? { cy: ty(c.cy) } : {}),
+                ...(typeof c.r === 'number' ? { r: roundCoord(Math.max(4, c.r * scale)) } : {}),
+            })),
+            arcs: spec.arcs.map((a) => {
+                let nextR = a.r;
+                if (typeof a.r === 'number') {
+                    if (a.rightAngle) {
+                        nextR = roundCoord(Math.max(8, Math.min(16, a.r)));
+                    } else if (a.r <= 32) {
+                        nextR = roundCoord(Math.max(14, Math.min(30, a.r * Math.max(0.7, Math.min(1.3, scale)))));
+                    } else {
+                        nextR = roundCoord(Math.max(14, a.r * scale));
+                    }
+                }
+                return {
+                    ...a,
+                    ...(typeof a.cx === 'number' ? { cx: tx(a.cx) } : {}),
+                    ...(typeof a.cy === 'number' ? { cy: ty(a.cy) } : {}),
+                    ...(nextR !== undefined ? { r: nextR } : {}),
+                };
+            }),
+            curves: spec.curves?.map((cv) => ({
+                ...cv,
+                points: cv.points.map((p) => ({
+                    x: tx(p.x),
+                    y: ty(p.y),
+                })),
+            })),
+            labels: spec.labels.map((lbl) => ({
+                ...lbl,
+                x: tx(lbl.x),
+                y: ty(lbl.y),
+            })),
+        };
+    }
+
+    let shiftX: number;
+    let nextWidth: number;
+    if (tight || minX < 0 || minX > width) {
+        shiftX = roundCoord(padding - minX);
+        nextWidth = clampSize(Math.ceil(maxX + shiftX + padding), width);
+    } else {
+        shiftX = minX < padding ? roundCoord(padding - minX) : 0;
+        nextWidth = clampSize(Math.max(width, Math.ceil(maxX + shiftX + padding)), width);
+    }
+
+    let shiftY: number;
+    let nextHeight: number;
+    if (tight || minY < 0 || minY > height) {
+        shiftY = roundCoord(padding - minY);
+        nextHeight = clampSize(Math.ceil(maxY + shiftY + padding), height);
+    } else {
+        shiftY = minY < padding ? roundCoord(padding - minY) : 0;
+        nextHeight = clampSize(Math.max(height, Math.ceil(maxY + shiftY + padding)), height);
+    }
+
+    if (shiftX === 0 && shiftY === 0 && nextWidth === width && nextHeight === height) {
+        return spec;
+    }
+
+    const shiftCoord = (val: number, delta: number) => (delta === 0 ? val : roundCoord(val + delta));
+
+    return {
+        ...spec,
+        width: nextWidth,
+        height: nextHeight,
+        axes: spec.axes
+            ? {
+                  ...spec.axes,
+                  originX: shiftCoord(spec.axes.originX, shiftX),
+                  originY: shiftCoord(spec.axes.originY, shiftY),
+              }
+            : spec.axes,
+        points: spec.points.map((pt) => ({
+            ...pt,
+            x: shiftCoord(pt.x, shiftX),
+            y: shiftCoord(pt.y, shiftY),
+        })),
+        circles: spec.circles.map((c) => ({
+            ...c,
+            ...(typeof c.cx === 'number' ? { cx: shiftCoord(c.cx, shiftX) } : {}),
+            ...(typeof c.cy === 'number' ? { cy: shiftCoord(c.cy, shiftY) } : {}),
+        })),
+        arcs: spec.arcs.map((a) => ({
+            ...a,
+            ...(typeof a.cx === 'number' ? { cx: shiftCoord(a.cx, shiftX) } : {}),
+            ...(typeof a.cy === 'number' ? { cy: shiftCoord(a.cy, shiftY) } : {}),
+        })),
+        curves: spec.curves?.map((cv) => ({
+            ...cv,
+            points: cv.points.map((p) => ({
+                x: shiftCoord(p.x, shiftX),
+                y: shiftCoord(p.y, shiftY),
+            })),
+        })),
+        labels: spec.labels.map((lbl) => ({
+            ...lbl,
+            x: shiftCoord(lbl.x, shiftX),
+            y: shiftCoord(lbl.y, shiftY),
+        })),
+    };
+}
+
 /**
  * 将结构化 FigureSpec 序列化为干净、标准、可直接存入数据库的 SVG 字符串。
  * 如果没有任何可见几何元素或净化不通过，返回 null。
@@ -610,18 +1394,54 @@ export function buildCurvePathD(curve: FigureCurve): string | null {
 export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): string | null {
     if (!spec) return null;
 
-    const width = clampSize(spec.width, DEFAULT_FIGURE_WIDTH);
-    const height = clampSize(spec.height, DEFAULT_FIGURE_HEIGHT);
+    const normalized = normalizeFigureSpecBounds(spec);
+    const width = clampSize(normalized.width, DEFAULT_FIGURE_WIDTH);
+    const height = clampSize(normalized.height, DEFAULT_FIGURE_HEIGHT);
     const pointMap = new Map<string, FigurePoint>();
-    for (const p of spec.points) {
+    for (const p of normalized.points) {
         if (p.id.trim()) pointMap.set(p.id.trim(), p);
     }
 
     const elements: string[] = [];
     let needsArrowMarker = false;
 
+    // 0. 平面直角坐标系（放在底层）
+    if (normalized.axes) {
+        const prim = computeAxesPrimitives(normalized.axes, width, height);
+        const axesInner: string[] = [];
+        for (const g of prim.gridLines) {
+            axesInner.push(
+                `<line x1="${g.x1}" y1="${g.y1}" x2="${g.x2}" y2="${g.y2}" stroke="#e2e8f0" stroke-width="1"/>`
+            );
+        }
+        needsArrowMarker = true;
+        axesInner.push(
+            `<line x1="${prim.xAxis.x1}" y1="${prim.xAxis.y1}" x2="${prim.xAxis.x2}" y2="${prim.xAxis.y2}" stroke="#000000" stroke-width="1.6" marker-end="url(#fig-arrow)"/>`
+        );
+        axesInner.push(
+            `<line x1="${prim.yAxis.x1}" y1="${prim.yAxis.y1}" x2="${prim.yAxis.x2}" y2="${prim.yAxis.y2}" stroke="#000000" stroke-width="1.6" marker-end="url(#fig-arrow)"/>`
+        );
+        for (const tk of prim.ticks) {
+            axesInner.push(
+                `<line x1="${tk.x1}" y1="${tk.y1}" x2="${tk.x2}" y2="${tk.y2}" stroke="#000000" stroke-width="1.2"/>`
+            );
+        }
+        for (const tl of prim.tickLabels) {
+            axesInner.push(
+                `<text x="${tl.x}" y="${tl.y}" font-family="sans-serif" font-size="10" text-anchor="${tl.anchor}" fill="#334155">${escapeXml(tl.text)}</text>`
+            );
+        }
+        for (const al of prim.axisLabels) {
+            axesInner.push(
+                `<text x="${al.x}" y="${al.y}" font-family="serif" font-size="13" font-style="${al.italic ? 'italic' : 'normal'}" text-anchor="middle" fill="#000000">${escapeXml(al.text)}</text>`
+            );
+        }
+        const encodedAxes = encodeURIComponent(JSON.stringify(normalized.axes));
+        elements.push(`<g id="fig-axes" data-axes="${encodedAxes}">${axesInner.join('')}</g>`);
+    }
+
     // 1. 圆
-    for (const c of spec.circles) {
+    for (const c of normalized.circles) {
         const center = resolveCircleCenter(c, pointMap);
         if (!center) continue;
         const r = resolveCircleRadius(c, center, pointMap);
@@ -633,12 +1453,20 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         );
     }
 
-    // 2. 圆弧
-    for (const a of spec.arcs) {
+    // 2. 圆弧与直角标记
+    for (const a of normalized.arcs) {
         const center = resolveCircleCenter(a, pointMap);
         if (!center) continue;
         const r = resolveCircleRadius(a, center, pointMap);
         if (!r) continue;
+        if (a.rightAngle) {
+            const d = buildRightAnglePathD(center.x, center.y, r, a.startAngle, a.endAngle);
+            if (!d) continue;
+            elements.push(
+                `<path d="${d}" data-right-angle="1" fill="none" stroke="#000000" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>`
+            );
+            continue;
+        }
         const d = buildArcPathD(center.x, center.y, r, a.startAngle, a.endAngle);
         if (!d) continue;
         const dash = a.style === 'dashed' ? ' stroke-dasharray="5,4"' : '';
@@ -648,7 +1476,7 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
     }
 
     // 2.5 自由曲线
-    for (const cv of spec.curves ?? []) {
+    for (const cv of normalized.curves ?? []) {
         const d = buildCurvePathD(cv);
         if (!d) continue;
         const dash = cv.style === 'dashed' ? ' stroke-dasharray="5,4"' : '';
@@ -661,7 +1489,7 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
     }
 
     // 3. 线段
-    for (const seg of spec.segments) {
+    for (const seg of normalized.segments) {
         const p1 = pointMap.get(seg.from);
         const p2 = pointMap.get(seg.to);
         if (!p1 || !p2) continue;
@@ -675,7 +1503,7 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
     }
 
     // 4. 点圆点与点标签
-    for (const pt of spec.points) {
+    for (const pt of normalized.points) {
         if (pt.showDot) {
             elements.push(
                 `<circle cx="${roundCoord(pt.x)}" cy="${roundCoord(pt.y)}" r="2.8" fill="#000000"/>`
@@ -683,7 +1511,7 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         }
         const displayLabel = pt.label !== undefined ? pt.label : pt.id;
         if (displayLabel.trim()) {
-            const offset = computeAutoPointLabelOffset(pt, pointMap, spec.segments);
+            const offset = computeAutoPointLabelOffset(pt, pointMap, normalized.segments);
             const tx = roundCoord(Math.max(10, Math.min(width - 10, pt.x + offset.dx)));
             const ty = roundCoord(Math.max(14, Math.min(height - 6, pt.y + offset.dy)));
             elements.push(
@@ -693,7 +1521,7 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
     }
 
     // 5. 自由文本标注
-    for (const lbl of spec.labels) {
+    for (const lbl of normalized.labels) {
         const text = lbl.text.trim();
         if (!text) continue;
         const fontSize = lbl.fontSize && lbl.fontSize > 0 ? roundCoord(lbl.fontSize) : 14;
@@ -854,8 +1682,23 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         }
     };
 
-    // 去掉 <defs>...</defs> 避免 marker 内部 path 被误识别
-    const bodySvg = svg.replace(/<defs\b[\s\S]*?<\/defs>/gi, '');
+    // 去掉 <defs>...</defs> 避免 marker 内部 path 被误识别；并提取/剥离 <g id="fig-axes">...</g>
+    let parsedAxes: FigureAxes | null = null;
+    const axesGroupMatch = svg.match(/<g\b([^>]*\bid\s*=\s*["']fig-axes["'][^>]*)>[\s\S]*?<\/g>/i);
+    if (axesGroupMatch) {
+        const rawAxesAttr = getAttr(axesGroupMatch[1], 'data-axes');
+        if (rawAxesAttr) {
+            try {
+                parsedAxes = normalizeAxes(JSON.parse(decodeURIComponent(rawAxesAttr)));
+            } catch {
+                parsedAxes = null;
+            }
+        }
+    }
+
+    const bodySvg = svg
+        .replace(/<defs\b[\s\S]*?<\/defs>/gi, '')
+        .replace(/<g\b[^>]*\bid\s*=\s*["']fig-axes["'][^>]*>[\s\S]*?<\/g>/gi, '');
 
     // 1. <line>
     for (const m of bodySvg.matchAll(/<line\b([^>]*)\/?\s*>/gi)) {
@@ -926,11 +1769,36 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         });
     }
 
-    // 5. <path>（解析 M / L / Z 折线、M ... A ... 圆弧与 Q / C 曲线）
+    // 5. <path>（解析 M / L / Z 折线、M ... A ... 圆弧、直角标记与 Q / C 曲线）
     for (const m of bodySvg.matchAll(/<path\b([^>]*)\/?\s*>/gi)) {
         const attrs = m[1];
         const d = getAttr(attrs, 'd');
         if (!d) continue;
+        if (getAttr(attrs, 'data-right-angle') === '1') {
+            const nums = parseNumberList(d);
+            if (nums.length >= 6) {
+                const [x1, y1, cxCorner, cyCorner, x2, y2] = nums;
+                const vx = normX(x1 + x2 - cxCorner);
+                const vy = normY(y1 + y2 - cyCorner);
+                const r = roundCoord(Math.hypot(normX(x1) - vx, normY(y1) - vy));
+                if (r > 0) {
+                    const deg = (rad: number) => roundCoord(((rad * 180) / Math.PI + 360) % 360);
+                    const a1 = deg(Math.atan2(normY(y1) - vy, normX(x1) - vx));
+                    const a2 = deg(Math.atan2(normY(y2) - vy, normX(x2) - vx));
+                    const delta = ((a2 - a1) % 360 + 360) % 360;
+                    const centerId = findOrAddPoint(x1 + x2 - cxCorner, y1 + y2 - cyCorner);
+                    arcs.push({
+                        center: centerId,
+                        r,
+                        startAngle: delta <= 180 ? a1 : a2,
+                        endAngle: delta <= 180 ? a2 : a1,
+                        style: 'solid',
+                        rightAngle: true,
+                    });
+                    continue;
+                }
+            }
+        }
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
         const arrow = Boolean(getAttr(attrs, 'marker-end'));
         const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/g);
@@ -1115,10 +1983,10 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const y = normY(rawY);
         const fontSize = toFiniteNumber(getAttr(attrs, 'font-size'));
 
-        const isPointName = /^[A-Za-z][0-9'′]?$/.test(text);
+        const isPointName = /^[A-Za-z](?:[0-9]{1,2}|['′]{1,2})?$/.test(text);
         if (isPointName && !usedPointNames.has(text)) {
             let bestPt: FigurePoint | null = null;
-            let bestDist = 28;
+            let bestDist = 34;
             for (const p of points) {
                 if (p.label !== '') continue; // 已有绑定点名
                 const dist = Math.hypot(p.x - x, p.y - y);
@@ -1154,6 +2022,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
     }
 
     if (
+        !parsedAxes &&
         points.length === 0 &&
         segments.length === 0 &&
         circles.length === 0 &&
@@ -1164,5 +2033,5 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         return null;
     }
 
-    return { width, height, points, segments, circles, arcs, curves, labels };
+    return { width, height, ...(parsedAxes ? { axes: parsedAxes } : {}), points, segments, circles, arcs, curves, labels };
 }

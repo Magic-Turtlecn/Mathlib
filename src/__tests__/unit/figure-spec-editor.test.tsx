@@ -1,8 +1,9 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientPointToSvgCoords } from '@/components/figure-editor/figure-canvas';
+import { computeSmartSnap } from '@/components/figure-editor/figure-snap';
 import { FigureEditorDialog } from '@/components/figure-editor/figure-editor-dialog';
 import { FigureSpecEditor } from '@/components/figure-editor/figure-spec-editor';
 import type { FigureSpec } from '@/lib/figure-spec';
@@ -43,7 +44,6 @@ afterEach(async () => {
 
 describe('FigureCanvas 精准坐标映射与网格交叉点吸附', () => {
     it('存在宽高比留白时仍精确映射到 viewBox 坐标，且吸附开关可独立控制', () => {
-        // 模拟 rect 宽 480、高 300，而 viewBox 为 320x240（高受限，等比缩放 1.25，左右各留白 40px）
         const fakeSvg = {
             getBoundingClientRect: () => ({
                 left: 100,
@@ -58,11 +58,9 @@ describe('FigureCanvas 精准坐标映射与网格交叉点吸附', () => {
             }),
         } as unknown as SVGSVGElement;
 
-        // 对应 viewBox 中心 (160, 120) 的屏幕坐标：left + 40 + 160*1.25 = 340, top + 120*1.25 = 200
         const exactCenter = clientPointToSvgCoords(fakeSvg, 340, 200, 320, 240, { snapToGrid: false });
         expect(exactCenter).toEqual({ x: 160, y: 120 });
 
-        // 偏移一点点击 (167, 128)：不开启吸附时保留精确坐标；开启交叉点吸附时吸附到 20px 交叉点 (160, 120) 或 (160, 140)
         const clientX = 100 + 40 + 167 * 1.25;
         const clientY = 50 + 128 * 1.25;
         const freeCoord = clientPointToSvgCoords(fakeSvg, clientX, clientY, 320, 240, { snapToGrid: false });
@@ -74,92 +72,184 @@ describe('FigureCanvas 精准坐标映射与网格交叉点吸附', () => {
         });
         expect(snappedCoord).toEqual({ x: 160, y: 120 });
     });
+
+    it('全视口铺满模式（含负坐标偏移与超出原画布范围）可精确映射到任意可见位置而不被截断', () => {
+        const fakeFullscreenSvg = {
+            getAttribute: (name: string) => {
+                if (name === 'viewBox') return '-200 -80 1000 500';
+                if (name === 'preserveAspectRatio') return 'none';
+                return null;
+            },
+            getBoundingClientRect: () => ({
+                left: 0,
+                top: 0,
+                width: 1000,
+                height: 500,
+                right: 1000,
+                bottom: 500,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            }),
+        } as unknown as SVGSVGElement;
+
+        // 左上角区域应映射为负坐标 (-150, -30)
+        expect(clientPointToSvgCoords(fakeFullscreenSvg, 50, 50, 1000, 500)).toEqual({
+            x: -150,
+            y: -30,
+        });
+        // 右下角区域应映射为超出 320x240 的坐标 (750, 390)
+        expect(clientPointToSvgCoords(fakeFullscreenSvg, 950, 470, 1000, 500)).toEqual({
+            x: 750,
+            y: 390,
+        });
+
+        // 智能吸附在负坐标和扩展区同样生效，不再被钳死在 [0, 320]x[0, 240]
+        const emptyMap = new Map();
+        const negGridSnap = computeSmartSnap(
+            { x: -143, y: -38 },
+            { width: 320, height: 240, points: [], segments: [], circles: [], arcs: [], labels: [] },
+            emptyMap,
+            { snapToGrid: true, gridStep: 20 }
+        );
+        expect(negGridSnap).toEqual({ x: -140, y: -40, kind: 'grid' });
+
+        const wideHorizSnap = computeSmartSnap(
+            { x: 650, y: 318 },
+            { width: 320, height: 240, points: [], segments: [], circles: [], arcs: [], labels: [] },
+            emptyMap,
+            {
+                snapToGrid: true,
+                gridStep: 20,
+                originPoint: { x: 450, y: 316 },
+            }
+        );
+        expect(wideHorizSnap.kind).toBe('horizontal');
+        expect(wideHorizSnap.x).toBe(660);
+        expect(wideHorizSnap.y).toBe(316);
+    });
 });
 
 describe('FigureSpecEditor 与 FigureEditorDialog', () => {
-    it('支持添加点、关闭/开启吸附、添加曲线以及按长度角度生线', async () => {
-        const onChange = vi.fn();
+    it('已移除右侧复杂列表面板，网格与网格吸附默认关闭，支持全屏放大及最高 500% 缩放', async () => {
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(initialSpec);
+            return <FigureSpecEditor value={spec} onChange={setSpec} />;
+        };
         await act(async () => {
-            root.render(<FigureSpecEditor value={initialSpec} onChange={onChange} />);
+            root.render(<Controlled />);
         });
 
-        expect(container.textContent).toContain('点 (3)');
-        expect(container.textContent).toContain('线 (2)');
-        expect(container.textContent).toContain('曲线 (0)');
-        expect(container.textContent).toContain('文本 (1)');
-        expect(container.textContent).toContain('吸附: 开');
+        // 确认不再渲染旧的右侧多 Tab 复杂面板按钮
+        expect(container.textContent).not.toContain('按长度/角度画线');
+        expect(container.textContent).not.toContain('设定夹角');
+        expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+        // 网格与网格吸附默认关闭
+        expect(container.querySelectorAll('line[stroke="#cbd5e1"]')).toHaveLength(0);
+        expect(container.textContent).toContain('网格吸附: 关');
 
-        // 切换吸附开关
+        // 切换网格吸附开关（开启后联动显示网格）
         const snapBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-            b.textContent?.includes('吸附: 开')
+            b.textContent?.includes('网格吸附: 关')
         );
         await act(async () => {
             snapBtn?.click();
         });
-        expect(container.textContent).toContain('吸附: 关');
+        expect(container.textContent).toContain('网格吸附: 开');
+        expect(container.querySelectorAll('line[stroke="#cbd5e1"]').length).toBeGreaterThan(0);
 
-        // 点击添加点
-        const addPointBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-            b.textContent?.includes('添加点')
-        );
         await act(async () => {
-            addPointBtn?.click();
+            snapBtn?.click();
         });
-        expect(onChange).toHaveBeenCalledWith(
-            expect.objectContaining({
-                points: expect.arrayContaining([expect.objectContaining({ id: 'D' })]),
-            })
+        expect(container.textContent).toContain('网格吸附: 关');
+
+        // 点击放大倍率按钮可循环放大至 500%
+        const zoomPctBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('100%')
         );
+        expect(zoomPctBtn).toBeTruthy();
+        for (const expectedPct of ['150%', '200%', '300%', '400%', '500%']) {
+            await act(async () => {
+                zoomPctBtn?.click();
+            });
+            expect(container.textContent).toContain(expectedPct);
+        }
+
+        // 点击全屏放大按钮打开全屏编辑视口
+        const fsBtn = container.querySelector('button[aria-label="全屏放大"]') as HTMLButtonElement;
+        expect(fsBtn).toBeTruthy();
+        await act(async () => {
+            fsBtn.click();
+        });
+        const exitFsBtn = document.body.querySelector('button[aria-label="退出全屏"]') as HTMLButtonElement;
+        expect(exitFsBtn).toBeTruthy();
+        await act(async () => {
+            exitFsBtn.click();
+        });
+        expect(document.body.querySelector('button[aria-label="退出全屏"]')).toBeNull();
     });
 
-    it('支持在曲线 Tab 添加曲线与在文本 Tab 插入数学符号，保存后序列化为标准 SVG', async () => {
+    it('支持双击画布内顶点、线段和文本修改参数，并在弹窗内插入数学符号后保存为 SVG', async () => {
         const onSave = vi.fn();
-        let currentSpec = initialSpec;
-        const Wrapper = () => {
-            return (
-                <FigureEditorDialog
-                    open={true}
-                    onOpenChange={vi.fn()}
-                    initialSpec={currentSpec}
-                    onSave={(res) => {
-                        if (res.figureSpec) currentSpec = res.figureSpec;
-                        onSave(res);
-                    }}
-                />
-            );
-        };
+        const Wrapper = () => (
+            <FigureEditorDialog
+                open={true}
+                onOpenChange={vi.fn()}
+                initialSpec={initialSpec}
+                onSave={onSave}
+            />
+        );
 
         await act(async () => {
             root.render(<Wrapper />);
         });
 
-        const activateRadixTab = async (tabEl: HTMLElement) => {
-            await act(async () => {
-                tabEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-                tabEl.click();
-            });
-        };
-
-        // 切换到曲线 Tab 并添加曲线
-        const curveTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
-            b.textContent?.includes('曲线')
-        ) as HTMLElement;
-        expect(curveTab).toBeTruthy();
-        await activateRadixTab(curveTab);
-        const addCurveBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-            b.textContent?.includes('添加曲线')
-        );
-        expect(addCurveBtn).toBeTruthy();
+        // 1. 双击顶点 A 的交互热区 -> 修改点名为 T
+        const pointHit = document.body.querySelector('[data-figure-hit="point-0"]') as SVGElement;
+        expect(pointHit).toBeTruthy();
         await act(async () => {
-            addCurveBtn?.click();
+            pointHit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+        const pointNameInput = document.body.querySelector('input[aria-label="编辑点名称"]') as HTMLInputElement;
+        expect(pointNameInput).toBeTruthy();
+        await act(async () => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            setter?.call(pointNameInput, 'T');
+            pointNameInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        const doneBtn1 = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '完成'
+        );
+        await act(async () => {
+            doneBtn1?.click();
         });
 
-        // 切换到文本 Tab 并展开数学符号工具插入符号
-        const labelTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
-            b.textContent?.includes('文本')
-        ) as HTMLElement;
-        expect(labelTab).toBeTruthy();
-        await activateRadixTab(labelTab);
+        // 2. 双击第 1 条线段 -> 切换为虚线
+        const segHit = document.body.querySelector('[data-figure-hit="segment-0"]') as SVGElement;
+        expect(segHit).toBeTruthy();
+        await act(async () => {
+            segHit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+        const solidBtn = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '实线'
+        );
+        expect(solidBtn).toBeTruthy();
+        await act(async () => {
+            solidBtn?.click();
+        });
+        const doneBtn2 = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '完成'
+        );
+        await act(async () => {
+            doneBtn2?.click();
+        });
+
+        // 3. 双击文本标注 -> 展开数学符号工具插入 √3
+        const labelHit = document.body.querySelector('[data-figure-hit="label-0"]') as SVGElement;
+        expect(labelHit).toBeTruthy();
+        await act(async () => {
+            labelHit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
         const symbolToggleBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
             b.textContent?.includes('插入数学符号')
         );
@@ -174,8 +264,14 @@ describe('FigureSpecEditor 与 FigureEditorDialog', () => {
         await act(async () => {
             convertBtn?.click();
         });
+        const doneBtn3 = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '完成'
+        );
+        await act(async () => {
+            doneBtn3?.click();
+        });
 
-        // 点击保存并生成 SVG
+        // 4. 保存并验证点名同步、线段虚线与符号文本
         const saveBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
             b.textContent?.includes('保存并生成 SVG')
         );
@@ -185,8 +281,358 @@ describe('FigureSpecEditor 与 FigureEditorDialog', () => {
 
         expect(onSave).toHaveBeenCalledTimes(1);
         const savedArg = onSave.mock.calls[0][0];
-        expect(savedArg.figureSpec?.curves).toHaveLength(1);
-        expect(savedArg.figureSvg).toContain('<path d="M ');
+        expect(savedArg.figureSpec?.points[0].id).toBe('T');
+        expect(savedArg.figureSpec?.segments[0].from).toBe('T');
+        expect(savedArg.figureSpec?.segments[0].style).toBe('dashed');
+        expect(savedArg.figureSvg).toContain('stroke-dasharray="5,4"');
         expect(savedArg.figureSvg).toContain('√3');
+    });
+
+    it('点击「标角/直角」工具并依次点击两条线时，自动标注直角或夹角度数', async () => {
+        const rightTriSpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            points: [
+                { id: 'A', x: 80, y: 60 },
+                { id: 'B', x: 80, y: 180 },
+                { id: 'C', x: 200, y: 180 },
+            ],
+            segments: [
+                { from: 'A', to: 'B', style: 'solid' }, // 垂直
+                { from: 'B', to: 'C', style: 'solid' }, // 水平，∠B = 90°
+                { from: 'A', to: 'C', style: 'solid' }, // 斜边，∠C = 45°
+            ],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        let latest = rightTriSpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(rightTriSpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        const angleToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('标角/直角')
+        );
+        expect(angleToolBtn).toBeTruthy();
+        await act(async () => {
+            angleToolBtn?.click();
+        });
+
+        // 1. 点击 AB 与 BC（90°）-> 自动标注直角标记与 "90°" 文本
+        const segAB = container.querySelector('[data-figure-hit="segment-0"]') as SVGElement;
+        const segBC = container.querySelector('[data-figure-hit="segment-1"]') as SVGElement;
+        await act(async () => {
+            segAB.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+        await act(async () => {
+            segBC.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+
+        expect(latest.arcs).toHaveLength(1);
+        expect(latest.arcs[0].rightAngle).toBe(true);
+        expect(latest.arcs[0].center).toBe('B');
+        expect(latest.labels.some((l) => l.text === '90°')).toBe(true);
+
+        // 2. 点击 BC 与 AC（45°）-> 自动标注圆弧与 "45°" 文本
+        const segBC2 = container.querySelector('[data-figure-hit="segment-1"]') as SVGElement;
+        const segAC = container.querySelector('[data-figure-hit="segment-2"]') as SVGElement;
+        await act(async () => {
+            segBC2.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+        await act(async () => {
+            segAC.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+
+        expect(latest.arcs).toHaveLength(2);
+        expect(latest.arcs[1].rightAngle).toBe(false);
+        expect(latest.arcs[1].center).toBe('C');
+        expect(latest.labels.some((l) => l.text === '45°')).toBe(true);
+    });
+
+    it('支持几何垂足/水平/平行/垂直/短线保护吸附与工具栏插入坐标系', async () => {
+        const pointMap = new Map(initialSpec.points.map((p) => [p.id, p]));
+        const perpFoot = computeSmartSnap({ x: 156, y: 187 }, initialSpec, pointMap, {
+            snapToGrid: true,
+            gridStep: 20,
+            excludePointId: 'A',
+            originPoint: { x: 160, y: 40 },
+        });
+        expect(perpFoot.kind).toBe('perp-foot');
+        expect(perpFoot.x).toBe(160);
+        expect(perpFoot.y).toBe(190);
+
+        const horizSnap = computeSmartSnap(
+            { x: 223, y: 125 },
+            initialSpec,
+            pointMap,
+            {
+                snapToGrid: true,
+                gridStep: 20,
+                excludePointId: 'P0',
+                originPoint: { x: 123, y: 121 },
+            }
+        );
+        expect(horizSnap.kind).toBe('horizontal');
+        expect(horizSnap.y).toBe(121);
+
+        const abDx = 70 - 160;
+        const abDy = 190 - 40;
+        const parallelTarget = computeSmartSnap(
+            { x: 200 + abDx * 0.5 + 1.5, y: 60 + abDy * 0.5 },
+            initialSpec,
+            pointMap,
+            {
+                snapToGrid: true,
+                gridStep: 20,
+                originPoint: { x: 200, y: 60 },
+            }
+        );
+        expect(parallelTarget.kind).toBe('parallel-ray');
+
+        const perpTarget = computeSmartSnap(
+            { x: 200 + abDy * 0.4, y: 60 - abDx * 0.4 + 1.5 },
+            initialSpec,
+            pointMap,
+            {
+                snapToGrid: true,
+                gridStep: 20,
+                originPoint: { x: 200, y: 60 },
+            }
+        );
+        expect(perpTarget.kind).toBe('perp-ray');
+
+        const shortEnd = computeSmartSnap({ x: 165, y: 45 }, initialSpec, pointMap, {
+            snapToGrid: true,
+            gridStep: 20,
+            excludePointId: 'A',
+            originPoint: { x: 160, y: 40 },
+        });
+        expect(Math.hypot(shortEnd.x - 160, shortEnd.y - 40)).toBeGreaterThan(3.5);
+
+        let latest = initialSpec;
+        await act(async () => {
+            root.render(
+                <FigureSpecEditor
+                    value={latest}
+                    onChange={(next) => {
+                        latest = next;
+                    }}
+                />
+            );
+        });
+
+        expect(container.querySelectorAll('circle[stroke-dasharray="2,2"]')).toHaveLength(0);
+
+        const axesToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('坐标系')
+        );
+        expect(axesToolBtn).toBeTruthy();
+        await act(async () => {
+            axesToolBtn?.click();
+        });
+        expect(latest.axes).toBeTruthy();
+    });
+
+    it('支持选择/移动模式下拖拽空白处移动画布、拖拽点字母位置，以及自由修改坐标系步长', async () => {
+        let latest: FigureSpec = {
+            ...initialSpec,
+            axes: {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -5,
+                xMax: 5,
+                yMin: -4,
+                yMax: 4,
+                showTicks: true,
+                showTickLabels: true,
+                showGrid: false,
+            },
+        };
+
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(latest);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        const svgEl = container.querySelector('svg[viewBox="0 0 320 240"]') as SVGSVGElement;
+        expect(svgEl).toBeTruthy();
+        vi.spyOn(svgEl, 'getBoundingClientRect').mockReturnValue({
+            left: 0,
+            top: 0,
+            width: 320,
+            height: 240,
+            right: 320,
+            bottom: 240,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+        });
+
+        // 1. 在选择/移动模式下拖拽空白画布可移动画布，并可点击复位
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 20, clientY: 20 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: 50, clientY: 35 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+        expect(svgEl.style.transform).toBe('translate(30px, 15px)');
+
+        const resetPanBtn = container.querySelector('button[aria-label="复位画布位置"]') as HTMLButtonElement;
+        expect(resetPanBtn).toBeTruthy();
+        await act(async () => {
+            resetPanBtn.click();
+        });
+        expect(svgEl.style.transform).toBe('');
+
+        // 2. 点击并拖拽点 A 对应的字母可移动该字母的位置
+        const pointLabelA = container.querySelector('[data-figure-hit="point-label-0"]') as SVGTextElement;
+        expect(pointLabelA).toBeTruthy();
+        const beforeX = Number(pointLabelA.getAttribute('x'));
+        const beforeY = Number(pointLabelA.getAttribute('y'));
+
+        await act(async () => {
+            pointLabelA.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: beforeX, clientY: beforeY })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: beforeX + 24, clientY: beforeY + 18 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+
+        expect(latest.points[0].labelDx).toBeDefined();
+        expect(latest.points[0].labelDy).toBeDefined();
+        const afterLabelA = container.querySelector('[data-figure-hit="point-label-0"]') as SVGTextElement;
+        expect(Number(afterLabelA.getAttribute('x'))).toBeCloseTo(beforeX + 24, 1);
+        expect(Number(afterLabelA.getAttribute('y'))).toBeCloseTo(beforeY + 18, 1);
+
+        // 3. 双击坐标系修改步长（输入 "3" -> "30"，不会被强制变成 80）
+        const axesX = container.querySelector('[data-figure-hit="axes-x"]') as SVGElement;
+        expect(axesX).toBeTruthy();
+        await act(async () => {
+            axesX.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+
+        const stepInput = document.body.querySelector('input[aria-label="坐标系步长"]') as HTMLInputElement;
+        expect(stepInput).toBeTruthy();
+        const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+
+        await act(async () => {
+            setNativeValue?.call(stepInput, '3');
+            stepInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(stepInput.value).toBe('3');
+
+        await act(async () => {
+            setNativeValue?.call(stepInput, '30');
+            stepInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(stepInput.value).toBe('30');
+        expect(latest.axes?.step).toBe(30);
+
+        await act(async () => {
+            setNativeValue?.call(stepInput, '15');
+            stepInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(stepInput.value).toBe('15');
+        expect(latest.axes?.step).toBe(15);
+    });
+
+    it('支持缩小至 25% 扩大视野及一键「适应图形」紧贴重算画布尺寸', async () => {
+        const sparseSpec: FigureSpec = {
+            width: 800,
+            height: 600,
+            points: [
+                { id: 'A', x: 300, y: 200 },
+                { id: 'B', x: 420, y: 300 },
+            ],
+            segments: [{ from: 'A', to: 'B', style: 'solid' }],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        let latest = sparseSpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(sparseSpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        const zoomOutBtn = container.querySelector('button[aria-label="缩小画布"]') as HTMLButtonElement;
+        expect(zoomOutBtn).toBeTruthy();
+        expect(zoomOutBtn.disabled).toBe(false);
+
+        for (const expected of ['75%', '50%', '25%']) {
+            await act(async () => {
+                zoomOutBtn.click();
+            });
+            expect(container.textContent).toContain(expected);
+        }
+        expect(zoomOutBtn.disabled).toBe(true);
+
+        const fitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('适应图形')
+        );
+        expect(fitBtn).toBeTruthy();
+        await act(async () => {
+            fitBtn?.click();
+        });
+        expect(container.textContent).toContain('100%');
+        expect(latest.width).toBeGreaterThanOrEqual(240);
+        expect(latest.width).toBeLessThan(350);
+        expect(latest.height).toBeLessThan(320);
     });
 });

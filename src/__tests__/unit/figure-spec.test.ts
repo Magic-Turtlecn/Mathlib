@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+    computeAngleAnnotationFromSegments,
     computeAutoPointLabelOffset,
     computePointAtLengthAndAngle,
     computeSegmentLengthAndAngle,
     createEmptyFigureSpec,
     getNextPointId,
+    normalizeFigureSpecBounds,
     parseFigureSpec,
     parseSvgToFigureSpec,
     rotatePointToTargetAngle,
@@ -221,5 +223,197 @@ describe('figure-spec', () => {
         expect(rotated!.point.y).toBeCloseTo(150, 0);
         const delta = ((rotated!.arcEndAngle - rotated!.arcStartAngle) % 360 + 360) % 360;
         expect(delta).toBeCloseTo(30, 0);
+    });
+
+    it('支持平面直角坐标系与直角标记的序列化及 SVG 往返反解', () => {
+        const spec = parseFigureSpec({
+            width: 320,
+            height: 240,
+            axes: {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -5,
+                xMax: 5,
+                yMin: -4,
+                yMax: 4,
+                showTicks: true,
+                showTickLabels: true,
+                showGrid: true,
+            },
+            points: [
+                { id: 'A', x: 160, y: 80 },
+                { id: 'B', x: 160, y: 120 },
+                { id: 'C', x: 200, y: 120 },
+            ],
+            segments: [
+                { from: 'A', to: 'B', style: 'solid' },
+                { from: 'B', to: 'C', style: 'solid' },
+            ],
+            arcs: [
+                { center: 'B', r: 10, startAngle: 270, endAngle: 360, rightAngle: true },
+            ],
+        });
+
+        expect(spec?.axes).toBeTruthy();
+        const svg = serializeFigureSpecToSvg(spec);
+        expect(svg).toContain('id="fig-axes"');
+        expect(svg).toContain('data-right-angle="1"');
+
+        const roundTripped = parseSvgToFigureSpec(svg);
+        expect(roundTripped?.axes).toMatchObject({
+            originX: 160,
+            originY: 120,
+            xMin: -5,
+            xMax: 5,
+            yMin: -4,
+            yMax: 4,
+        });
+        expect(roundTripped?.arcs.some((a) => a.rightAngle === true)).toBe(true);
+        // 坐标系刻度不会污染顶点列表
+        expect(roundTripped?.points.length).toBeLessThanOrEqual(4);
+    });
+
+    it('点击两条线段自动识别直角、夹角、交叉线象限及平行错误', () => {
+        const points = [
+            { id: 'A', x: 100, y: 40 },
+            { id: 'B', x: 100, y: 140 },
+            { id: 'C', x: 200, y: 140 },
+            { id: 'D', x: 100 + 100 * Math.cos(Math.PI / 3), y: 140 - 100 * Math.sin(Math.PI / 3) },
+        ];
+        const pointMap = new Map(points.map((p) => [p.id, p]));
+
+        // 1. 垂直线段 AB 与 BC 自动标注直角 ┐ 与 "90°" 文本
+        const rightRes = computeAngleAnnotationFromSegments(
+            { from: 'A', to: 'B', style: 'solid' },
+            { from: 'B', to: 'C', style: 'solid' },
+            pointMap,
+            { existingPoints: points }
+        );
+        expect(rightRes.ok).toBe(true);
+        if (rightRes.ok) {
+            expect(rightRes.isRightAngle).toBe(true);
+            expect(rightRes.arc.rightAngle).toBe(true);
+            expect(rightRes.arc.center).toBe('B');
+            expect(rightRes.label?.text).toBe('90°');
+        }
+
+        // 2. 60° 夹角 BD 与 BC 自动标注圆弧与 "60°" 文本
+        const acuteRes = computeAngleAnnotationFromSegments(
+            { from: 'B', to: 'D', style: 'solid' },
+            { from: 'B', to: 'C', style: 'solid' },
+            pointMap,
+            { existingPoints: points }
+        );
+        expect(acuteRes.ok).toBe(true);
+        if (acuteRes.ok) {
+            expect(acuteRes.isRightAngle).toBe(false);
+            expect(acuteRes.angleDeg).toBeCloseTo(60, 0);
+            expect(acuteRes.arc.rightAngle).toBe(false);
+            expect(acuteRes.label?.text).toBe('60°');
+        }
+
+        // 3. 交叉线（无共享顶点）按点击象限自动标注
+        const crossPts = [
+            { id: 'P', x: 80, y: 120 },
+            { id: 'Q', x: 200, y: 120 },
+            { id: 'M', x: 140, y: 60 },
+            { id: 'N', x: 140, y: 180 },
+        ];
+        const crossMap = new Map(crossPts.map((p) => [p.id, p]));
+        const crossRes = computeAngleAnnotationFromSegments(
+            { from: 'P', to: 'Q', style: 'solid' },
+            { from: 'M', to: 'N', style: 'solid' },
+            crossMap,
+            {
+                clickA: { x: 180, y: 120 },
+                clickB: { x: 140, y: 80 },
+                existingPoints: crossPts,
+            }
+        );
+        expect(crossRes.ok).toBe(true);
+        if (crossRes.ok) {
+            expect(crossRes.isRightAngle).toBe(true);
+            expect(crossRes.arc.cx).toBe(140);
+            expect(crossRes.arc.cy).toBe(120);
+            expect(crossRes.arc.startAngle).toBe(270);
+            expect(crossRes.arc.endAngle).toBe(0);
+        }
+
+        // 4. 平行线段返回 parallel
+        const parallelPts = [
+            { id: 'A', x: 40, y: 60 },
+            { id: 'B', x: 180, y: 60 },
+            { id: 'C', x: 40, y: 120 },
+            { id: 'D', x: 180, y: 120 },
+        ];
+        const parallelRes = computeAngleAnnotationFromSegments(
+            { from: 'A', to: 'B', style: 'solid' },
+            { from: 'C', to: 'D', style: 'solid' },
+            new Map(parallelPts.map((p) => [p.id, p]))
+        );
+        expect(parallelRes).toEqual({ ok: false, reason: 'parallel' });
+    });
+
+    it('支持可见扩展区域的负坐标与超界图形自动规范化到标准配图尺度及紧贴内容裁切', () => {
+        // 1. 在大画布负坐标区与超出 320x240 右下扩展区绘制的大三角形 + 圆
+        const expandedSpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            points: [
+                { id: 'A', x: -120, y: -40 },
+                { id: 'B', x: -120, y: 310 },
+                { id: 'C', x: 520, y: 310 },
+            ],
+            segments: [
+                { from: 'A', to: 'B', style: 'solid' },
+                { from: 'B', to: 'C', style: 'solid' },
+                { from: 'A', to: 'C', style: 'solid' },
+            ],
+            circles: [{ center: 'B', r: 40, style: 'solid' }],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        // 默认 rescale=true：等比缩放到与题干协调的标准配图尺度（不再因画布过大导致文字线宽缩成蚂蚁）
+        const normalized = normalizeFigureSpecBounds(expandedSpec);
+        expect(normalized.width).toBeGreaterThanOrEqual(300);
+        expect(normalized.width).toBeLessThanOrEqual(440);
+        expect(normalized.height).toBeLessThanOrEqual(320);
+        expect(normalized.points.every((p) => p.x >= 20 && p.y >= 20)).toBe(true);
+        expect(normalized.circles[0].r).toBeLessThan(40);
+        expect(normalized.circles[0].r).toBeGreaterThan(15);
+
+        // rescale=false：仅扩展/平移画布边界而不缩放坐标
+        const rawExpanded = normalizeFigureSpecBounds(expandedSpec, { rescale: false });
+        expect(rawExpanded.width).toBeGreaterThan(640);
+        expect(rawExpanded.circles[0].r).toBe(40);
+
+        const svg = serializeFigureSpecToSvg(expandedSpec);
+        expect(svg).not.toBeNull();
+        expect(svg).toContain(`viewBox="0 0 ${normalized.width} ${normalized.height}"`);
+        const roundTripped = parseSvgToFigureSpec(svg);
+        expect(roundTripped?.points.length).toBeGreaterThanOrEqual(3);
+        expect(roundTripped?.circles).toHaveLength(1);
+
+        // 2. tight: true 模式能移除多余空白并将过小图形适度放大到标准配图尺度
+        const sparseSpec: FigureSpec = {
+            width: 800,
+            height: 600,
+            points: [
+                { id: 'P', x: 350, y: 260 },
+                { id: 'Q', x: 450, y: 340 },
+            ],
+            segments: [{ from: 'P', to: 'Q', style: 'solid' }],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+        const tight = normalizeFigureSpecBounds(sparseSpec, { tight: true, padding: 24 });
+        expect(tight.width).toBeGreaterThanOrEqual(240);
+        expect(tight.width).toBeLessThan(340);
+        expect(tight.points[0].x).toBeLessThan(80);
     });
 });

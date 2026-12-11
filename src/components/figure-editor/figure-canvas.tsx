@@ -6,7 +6,11 @@ import { Button } from "@/components/ui/button";
 import {
     buildArcPathD,
     buildCurvePathD,
+    buildRightAnglePathD,
+    computeAngleAnnotationFromSegments,
     computeAutoPointLabelOffset,
+    computeAxesPrimitives,
+    createDefaultFigureAxes,
     DEFAULT_FIGURE_HEIGHT,
     DEFAULT_FIGURE_WIDTH,
     getNextPointId,
@@ -16,20 +20,60 @@ import {
     type FigurePoint,
     type FigureSpec,
 } from "@/lib/figure-spec";
+import { computeSmartSnap, type SnapResult } from "./figure-snap";
 import type { FigureSelection, FigureTool } from "./types";
 
 interface FigureCanvasProps {
     spec: FigureSpec;
     tool: FigureTool;
+    toolSession?: number;
     segmentStyle: "solid" | "dashed";
     showGrid: boolean;
     snapToGrid: boolean;
     gridStep?: number;
+    zoom?: number;
+    panOffset?: { x: number; y: number };
+    fullscreen?: boolean;
+    fillHeight?: boolean;
+    onZoomChange?: (nextZoom: number) => void;
+    onPanChange?: (nextPan: { x: number; y: number }) => void;
     selection: FigureSelection;
     onSelect: (sel: FigureSelection) => void;
+    onEditElement?: (sel: NonNullable<FigureSelection>) => void;
     onChange: (next: FigureSpec, recordUndo?: boolean) => void;
-    onRequestFocusLabel?: (index: number) => void;
 }
+
+type DragState =
+    | { kind: "point"; index: number; recorded: boolean }
+    | {
+          kind: "point-label";
+          index: number;
+          startRaw: { x: number; y: number };
+          startDx: number;
+          startDy: number;
+          recorded: boolean;
+      }
+    | { kind: "label"; index: number; recorded: boolean }
+    | { kind: "curve-point"; curveIndex: number; pointIndex: number; recorded: boolean }
+    | { kind: "axes-origin"; recorded: boolean }
+    | {
+          kind: "canvas";
+          startClientX: number;
+          startClientY: number;
+          startScrollLeft: number;
+          startScrollTop: number;
+          startPanX: number;
+          startPanY: number;
+      };
+
+type PendingToolState = {
+    session: number;
+    segmentFrom: string | null;
+    circleCenter: string | null;
+    curvePoints: FigureCurvePoint[];
+    angleFirst: { index: number; clickPoint: { x: number; y: number } } | null;
+    angleFeedback: string | null;
+};
 
 export const DEFAULT_GRID_STEP = 20;
 
@@ -48,9 +92,28 @@ export function clientPointToSvgCoords(
     clientY: number,
     viewBoxWidth: number,
     viewBoxHeight: number,
-    options?: { snapToGrid?: boolean; gridStep?: number }
+    options?: {
+        snapToGrid?: boolean;
+        gridStep?: number;
+        viewBoxMinX?: number;
+        viewBoxMinY?: number;
+        clampToBounds?: boolean;
+    }
 ): { x: number; y: number } {
     if (!svgEl) return { x: viewBoxWidth / 2, y: viewBoxHeight / 2 };
+
+    let vbMinX = options?.viewBoxMinX ?? 0;
+    let vbMinY = options?.viewBoxMinY ?? 0;
+    let vbW = viewBoxWidth;
+    let vbH = viewBoxHeight;
+
+    const vbAttr = typeof svgEl.getAttribute === "function" ? svgEl.getAttribute("viewBox") : null;
+    if (vbAttr) {
+        const parts = vbAttr.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+            [vbMinX, vbMinY, vbW, vbH] = parts;
+        }
+    }
 
     let rawX: number | null = null;
     let rawY: number | null = null;
@@ -76,59 +139,262 @@ export function clientPointToSvgCoords(
     if (rawX === null || rawY === null) {
         const rect = svgEl.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) {
-            return { x: viewBoxWidth / 2, y: viewBoxHeight / 2 };
+            return { x: vbMinX + vbW / 2, y: vbMinY + vbH / 2 };
         }
-        // preserveAspectRatio="xMidYMid meet" 下的等比缩放与居中偏移
-        const scale = Math.min(rect.width / viewBoxWidth, rect.height / viewBoxHeight);
-        const renderedWidth = viewBoxWidth * scale;
-        const renderedHeight = viewBoxHeight * scale;
-        const offsetX = (rect.width - renderedWidth) / 2;
-        const offsetY = (rect.height - renderedHeight) / 2;
-        rawX = (clientX - rect.left - offsetX) / scale;
-        rawY = (clientY - rect.top - offsetY) / scale;
+        const par =
+            typeof svgEl.getAttribute === "function" ? svgEl.getAttribute("preserveAspectRatio") : null;
+        if (par === "none") {
+            rawX = vbMinX + ((clientX - rect.left) / rect.width) * vbW;
+            rawY = vbMinY + ((clientY - rect.top) / rect.height) * vbH;
+        } else {
+            // preserveAspectRatio="xMidYMid meet" 下的等比缩放与居中偏移
+            const scale = Math.min(rect.width / vbW, rect.height / vbH);
+            const renderedWidth = vbW * scale;
+            const renderedHeight = vbH * scale;
+            const offsetX = (rect.width - renderedWidth) / 2;
+            const offsetY = (rect.height - renderedHeight) / 2;
+            rawX = vbMinX + (clientX - rect.left - offsetX) / scale;
+            rawY = vbMinY + (clientY - rect.top - offsetY) / scale;
+        }
     }
 
-    const clampedX = Math.max(0, Math.min(viewBoxWidth, rawX));
-    const clampedY = Math.max(0, Math.min(viewBoxHeight, rawY));
+    const finalX = options?.clampToBounds ? Math.max(0, Math.min(viewBoxWidth, rawX)) : rawX;
+    const finalY = options?.clampToBounds ? Math.max(0, Math.min(viewBoxHeight, rawY)) : rawY;
 
     if (options?.snapToGrid) {
         const step = options.gridStep && options.gridStep > 0 ? options.gridStep : DEFAULT_GRID_STEP;
+        const snappedX = Math.round(finalX / step) * step;
+        const snappedY = Math.round(finalY / step) * step;
         return {
-            x: Math.max(0, Math.min(viewBoxWidth, Math.round(clampedX / step) * step)),
-            y: Math.max(0, Math.min(viewBoxHeight, Math.round(clampedY / step) * step)),
+            x: options?.clampToBounds ? Math.max(0, Math.min(viewBoxWidth, snappedX)) : snappedX,
+            y: options?.clampToBounds ? Math.max(0, Math.min(viewBoxHeight, snappedY)) : snappedY,
         };
     }
 
-    return { x: round1(clampedX), y: round1(clampedY) };
+    return { x: round1(finalX), y: round1(finalY) };
 }
 
-/** 交互式 2D 图结构画布：支持精准坐标映射、网格交叉点吸附、拖拽点/曲线/文本、连线、画圆与画曲线 */
+/** 交互式 2D 图结构画布：支持精准坐标映射、全屏与高倍缩放、智能几何吸附、点击两线自动标角/直角及双击修改参数 */
 export function FigureCanvas({
     spec,
     tool,
+    toolSession = 0,
     segmentStyle,
     showGrid,
     snapToGrid,
     gridStep = DEFAULT_GRID_STEP,
+    zoom = 1,
+    panOffset,
+    fullscreen = false,
+    fillHeight = false,
+    onZoomChange,
+    onPanChange,
     selection,
     onSelect,
+    onEditElement,
     onChange,
-    onRequestFocusLabel,
 }: FigureCanvasProps) {
     const svgRef = useRef<SVGSVGElement | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const dragRecordedRef = useRef(false);
     const width = spec.width || DEFAULT_FIGURE_WIDTH;
     const height = spec.height || DEFAULT_FIGURE_HEIGHT;
 
-    const [dragging, setDragging] = useState<
-        | { kind: "point"; index: number; recorded: boolean }
-        | { kind: "label"; index: number; recorded: boolean }
-        | { kind: "curve-point"; curveIndex: number; pointIndex: number; recorded: boolean }
-        | null
-    >(null);
-    const [pendingSegmentFrom, setPendingSegmentFrom] = useState<string | null>(null);
-    const [pendingCircleCenter, setPendingCircleCenter] = useState<string | null>(null);
-    const [pendingCurvePoints, setPendingCurvePoints] = useState<FigureCurvePoint[]>([]);
+    const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+        width: 0,
+        height: 0,
+    });
+    const [spacePanning, setSpacePanning] = useState(false);
+
+    useEffect(() => {
+        const el = scrollContainerRef.current;
+        if (!el) return;
+        const updateSize = () => {
+            const w = el.clientWidth;
+            const h = el.clientHeight;
+            setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        };
+        updateSize();
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(updateSize);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        const isEditableTarget = (target: EventTarget | null) => {
+            const el = target as HTMLElement | null;
+            return Boolean(
+                el &&
+                    (el.tagName === "INPUT" ||
+                        el.tagName === "TEXTAREA" ||
+                        el.tagName === "SELECT" ||
+                        el.isContentEditable)
+            );
+        };
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.code === "Space" && !e.repeat && !isEditableTarget(e.target)) {
+                e.preventDefault();
+                setSpacePanning(true);
+            }
+        };
+        const handleKeyUp = (e: KeyboardEvent) => {
+            if (e.code === "Space") {
+                setSpacePanning(false);
+            }
+        };
+        const handleBlur = () => setSpacePanning(false);
+        window.addEventListener("keydown", handleKeyDown);
+        window.addEventListener("keyup", handleKeyUp);
+        window.addEventListener("blur", handleBlur);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            window.removeEventListener("keyup", handleKeyUp);
+            window.removeEventListener("blur", handleBlur);
+        };
+    }, []);
+
+    const [internalPanOffset, setInternalPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const currentPan = panOffset ?? internalPanOffset;
+    const setPan = useCallback(
+        (nextPan: { x: number; y: number }) => {
+            if (onPanChange) {
+                onPanChange(nextPan);
+            } else {
+                setInternalPanOffset(nextPan);
+            }
+        },
+        [onPanChange]
+    );
+
+    const [dragging, setDragging] = useState<DragState | null>(null);
+    const [pendingState, setPendingState] = useState<PendingToolState>({
+        session: toolSession,
+        segmentFrom: null,
+        circleCenter: null,
+        curvePoints: [],
+        angleFirst: null,
+        angleFeedback: null,
+    });
+    const activePending = pendingState.session === toolSession ? pendingState : null;
+    const pendingSegmentFrom = tool === "add-segment" ? (activePending?.segmentFrom ?? null) : null;
+    const pendingCircleCenter = tool === "add-circle" ? (activePending?.circleCenter ?? null) : null;
+    const pendingCurvePoints = useMemo(
+        () => (tool === "add-curve" ? (activePending?.curvePoints ?? []) : []),
+        [tool, activePending]
+    );
+    const pendingAngleFirst = tool === "add-angle" ? (activePending?.angleFirst ?? null) : null;
+    const angleFeedback = tool === "add-angle" ? (activePending?.angleFeedback ?? null) : null;
+
+    const setPendingSegmentFrom = useCallback(
+        (segmentFrom: string | null) => {
+            setPendingState({
+                session: toolSession,
+                segmentFrom,
+                circleCenter: null,
+                curvePoints: [],
+                angleFirst: null,
+                angleFeedback: null,
+            });
+        },
+        [toolSession]
+    );
+
+    const setPendingCircleCenter = useCallback(
+        (circleCenter: string | null) => {
+            setPendingState({
+                session: toolSession,
+                segmentFrom: null,
+                circleCenter,
+                curvePoints: [],
+                angleFirst: null,
+                angleFeedback: null,
+            });
+        },
+        [toolSession]
+    );
+
+    const setPendingCurvePoints = useCallback(
+        (nextOrUpdater: FigureCurvePoint[] | ((prev: FigureCurvePoint[]) => FigureCurvePoint[])) => {
+            setPendingState((prev) => {
+                const prevPts =
+                    prev.session === toolSession ? prev.curvePoints : [];
+                const curvePoints =
+                    typeof nextOrUpdater === "function" ? nextOrUpdater(prevPts) : nextOrUpdater;
+                return {
+                    session: toolSession,
+                    segmentFrom: null,
+                    circleCenter: null,
+                    curvePoints,
+                    angleFirst: null,
+                    angleFeedback: null,
+                };
+            });
+        },
+        [toolSession]
+    );
+
+    const setPendingAngleFirst = useCallback(
+        (angleFirst: { index: number; clickPoint: { x: number; y: number } } | null) => {
+            setPendingState((prev) => ({
+                session: toolSession,
+                segmentFrom: null,
+                circleCenter: null,
+                curvePoints: [],
+                angleFirst,
+                angleFeedback: prev.session === toolSession ? prev.angleFeedback : null,
+            }));
+        },
+        [toolSession]
+    );
+
+    const setAngleFeedback = useCallback(
+        (feedback: string | null) => {
+            setPendingState((prev) => ({
+                session: toolSession,
+                segmentFrom: null,
+                circleCenter: null,
+                curvePoints: [],
+                angleFirst: prev.session === toolSession ? prev.angleFirst : null,
+                angleFeedback: feedback,
+            }));
+        },
+        [toolSession]
+    );
+
+    const [hoveredSegmentIdx, setHoveredSegmentIdx] = useState<number | null>(null);
+    const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
     const [hoverCoord, setHoverCoord] = useState<{ x: number; y: number } | null>(null);
+    const [hoverSnap, setHoverSnap] = useState<SnapResult | null>(null);
+
+    const hasViewport = viewportSize.width > 0 && viewportSize.height > 0;
+    const fitScale = hasViewport
+        ? Math.min(viewportSize.width / width, viewportSize.height / height)
+        : 1;
+    // 限制小画布的基准放大倍率，使既有图形清晰适中且周围可见区域自然成为可自由绘制的画布；大画布则完整适配视口
+    const baseScale = hasViewport ? Math.min(1.8, fitScale) : 1;
+    const effectiveScale = baseScale * zoom;
+    const hitScale = hasViewport ? 1 / Math.max(0.4, Math.min(2.5, effectiveScale)) : 1;
+
+    const activeViewBox = useMemo(() => {
+        if (!hasViewport) {
+            return { x: 0, y: 0, width, height };
+        }
+        const vbW = viewportSize.width / effectiveScale;
+        const vbH = viewportSize.height / effectiveScale;
+        const vbX = (width - vbW) / 2 - currentPan.x / effectiveScale;
+        const vbY = (height - vbH) / 2 - currentPan.y / effectiveScale;
+        return { x: vbX, y: vbY, width: vbW, height: vbH };
+    }, [
+        hasViewport,
+        viewportSize.width,
+        viewportSize.height,
+        effectiveScale,
+        width,
+        height,
+        currentPan.x,
+        currentPan.y,
+    ]);
 
     const pointMap = useMemo(() => {
         const map = new Map<string, FigurePoint>();
@@ -138,13 +404,54 @@ export function FigureCanvas({
         return map;
     }, [spec.points]);
 
-    const toSvgCoords = useCallback(
+    const toRawSvgCoords = useCallback(
         (clientX: number, clientY: number) =>
-            clientPointToSvgCoords(svgRef.current, clientX, clientY, width, height, {
+            clientPointToSvgCoords(svgRef.current, clientX, clientY, activeViewBox.width, activeViewBox.height, {
+                snapToGrid: false,
+                viewBoxMinX: activeViewBox.x,
+                viewBoxMinY: activeViewBox.y,
+            }),
+        [activeViewBox.x, activeViewBox.y, activeViewBox.width, activeViewBox.height]
+    );
+
+    const computePosAndSnap = useCallback(
+        (clientX: number, clientY: number): { raw: { x: number; y: number }; snap: SnapResult } => {
+            const raw = toRawSvgCoords(clientX, clientY);
+            let originPoint: { x: number; y: number } | null = null;
+            let excludePointId: string | undefined;
+
+            if (tool === "add-segment" && pendingSegmentFrom) {
+                originPoint = pointMap.get(pendingSegmentFrom) ?? null;
+                excludePointId = pendingSegmentFrom;
+            } else if (tool === "add-circle" && pendingCircleCenter) {
+                originPoint = pointMap.get(pendingCircleCenter) ?? null;
+                excludePointId = pendingCircleCenter;
+            } else if (dragging?.kind === "point") {
+                excludePointId = spec.points[dragging.index]?.id;
+            }
+
+            const snap = computeSmartSnap(raw, spec, pointMap, {
                 snapToGrid,
                 gridStep,
-            }),
-        [width, height, snapToGrid, gridStep]
+                excludePointId,
+                originPoint,
+                minOriginDistance: 3.5 * hitScale,
+                snapScale: hitScale,
+            });
+            return { raw, snap };
+        },
+        [
+            toRawSvgCoords,
+            tool,
+            pendingSegmentFrom,
+            pendingCircleCenter,
+            dragging,
+            spec,
+            pointMap,
+            snapToGrid,
+            gridStep,
+            hitScale,
+        ]
     );
 
     const finishPendingCurve = useCallback(() => {
@@ -163,28 +470,126 @@ export function FigureCanvas({
         onChange({ ...spec, curves: nextCurves }, true);
         onSelect({ kind: "curve", index: nextCurves.length - 1 });
         setPendingCurvePoints([]);
-    }, [pendingCurvePoints, spec, segmentStyle, onChange, onSelect]);
+    }, [pendingCurvePoints, spec, segmentStyle, onChange, onSelect, setPendingCurvePoints]);
 
-    // 按 Enter 完成当前曲线，按 Escape 取消
+    // 按 Enter 完成当前曲线，按 Escape 取消未完成操作
     useEffect(() => {
-        if (tool !== "add-curve" || pendingCurvePoints.length === 0) return;
+        const hasPending =
+            (tool === "add-curve" && pendingCurvePoints.length > 0) ||
+            (tool === "add-segment" && pendingSegmentFrom !== null) ||
+            (tool === "add-circle" && pendingCircleCenter !== null) ||
+            (tool === "add-angle" && pendingAngleFirst !== null);
+        if (!hasPending) return;
         const handleKey = (e: KeyboardEvent) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && tool === "add-curve") {
                 e.preventDefault();
                 finishPendingCurve();
             } else if (e.key === "Escape") {
                 setPendingCurvePoints([]);
+                setPendingSegmentFrom(null);
+                setPendingCircleCenter(null);
+                setPendingAngleFirst(null);
             }
         };
         window.addEventListener("keydown", handleKey);
         return () => window.removeEventListener("keydown", handleKey);
-    }, [tool, pendingCurvePoints.length, finishPendingCurve]);
+    }, [tool, pendingCurvePoints.length, pendingSegmentFrom, pendingCircleCenter, pendingAngleFirst, finishPendingCurve, setPendingCurvePoints, setPendingSegmentFrom, setPendingCircleCenter, setPendingAngleFirst]);
+
+    const handleSegmentAngleClick = useCallback(
+        (segIdx: number, e: React.PointerEvent<SVGElement>) => {
+            if (tool !== "add-angle") return;
+            e.stopPropagation();
+            const raw = toRawSvgCoords(e.clientX, e.clientY);
+
+            if (!pendingAngleFirst) {
+                setPendingAngleFirst({ index: segIdx, clickPoint: raw });
+                setAngleFeedback(null);
+                onSelect({ kind: "segment", index: segIdx });
+                return;
+            }
+
+            if (pendingAngleFirst.index === segIdx) {
+                setPendingAngleFirst(null);
+                return;
+            }
+
+            const segA = spec.segments[pendingAngleFirst.index];
+            const segB = spec.segments[segIdx];
+            if (!segA || !segB) {
+                setPendingAngleFirst(null);
+                return;
+            }
+
+            const result = computeAngleAnnotationFromSegments(segA, segB, pointMap, {
+                clickA: pendingAngleFirst.clickPoint,
+                clickB: raw,
+                width,
+                height,
+                existingPoints: spec.points,
+                unbounded: true,
+            });
+
+            setPendingAngleFirst(null);
+
+            if (!result.ok) {
+                const msg =
+                    result.reason === "parallel"
+                        ? "两条线段平行，无交点夹角"
+                        : result.reason === "collinear"
+                        ? "两条线段共线，无法形成夹角"
+                        : "未找到有效的画布内交点";
+                setAngleFeedback(msg);
+                return;
+            }
+
+            // 若同一位置与同一角方向已存在弧/直角标记，则直接更新，避免重复叠加
+            const targetCenter = resolveCircleCenter(result.arc, pointMap);
+            const existingIdx = spec.arcs.findIndex((existing) => {
+                const c = resolveCircleCenter(existing, pointMap);
+                if (!c || !targetCenter) return false;
+                if (Math.hypot(c.x - targetCenter.x, c.y - targetCenter.y) > 2) return false;
+                return (
+                    Math.abs(existing.startAngle - result.arc.startAngle) < 2 &&
+                    Math.abs(existing.endAngle - result.arc.endAngle) < 2
+                );
+            });
+
+            let nextArcs: typeof spec.arcs;
+            let selectedArcIdx: number;
+            if (existingIdx !== -1) {
+                nextArcs = spec.arcs.map((a, i) => (i === existingIdx ? result.arc : a));
+                selectedArcIdx = existingIdx;
+            } else {
+                nextArcs = [...spec.arcs, result.arc];
+                selectedArcIdx = nextArcs.length - 1;
+            }
+
+            const hasSameLabel = result.label
+                ? spec.labels.some(
+                      (l) =>
+                          l.text === result.label!.text &&
+                          Math.hypot(l.x - result.label!.x, l.y - result.label!.y) < 12
+                  )
+                : false;
+            const nextLabels =
+                result.label && !hasSameLabel ? [...spec.labels, result.label] : spec.labels;
+            onChange({ ...spec, arcs: nextArcs, labels: nextLabels }, true);
+            onSelect({ kind: "arc", index: selectedArcIdx });
+            setAngleFeedback(
+                result.isRightAngle
+                    ? "已自动标注直角 ┐ (90°)"
+                    : `已自动标注 ${result.label?.text ?? `${result.angleDeg}°`}`
+            );
+        },
+        [tool, toRawSvgCoords, pendingAngleFirst, spec, pointMap, width, height, onChange, onSelect, setPendingAngleFirst, setAngleFeedback]
+    );
 
     const findNearestPointIndex = useCallback(
-        (x: number, y: number, threshold: number = 14): number => {
+        (x: number, y: number, threshold: number = 8, excludeId?: string): number => {
             let bestIdx = -1;
             let bestDist = threshold;
             spec.points.forEach((pt, idx) => {
+                if (excludeId && pt.id === excludeId) return;
                 const d = Math.hypot(pt.x - x, pt.y - y);
                 if (d <= bestDist) {
                     bestDist = d;
@@ -197,8 +602,24 @@ export function FigureCanvas({
     );
 
     const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+        if (e.button === 1 || (e.button === 0 && spacePanning)) {
+            e.preventDefault();
+            const container = scrollContainerRef.current;
+            dragRecordedRef.current = false;
+            setDragging({
+                kind: "canvas",
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startScrollLeft: container?.scrollLeft ?? 0,
+                startScrollTop: container?.scrollTop ?? 0,
+                startPanX: currentPan.x,
+                startPanY: currentPan.y,
+            });
+            return;
+        }
         if (e.button !== 0) return;
-        const pos = toSvgCoords(e.clientX, e.clientY);
+        const { raw, snap } = computePosAndSnap(e.clientX, e.clientY);
+        const pos = { x: snap.x, y: snap.y };
 
         if (tool === "add-point") {
             const id = getNextPointId(spec.points);
@@ -208,18 +629,41 @@ export function FigureCanvas({
             return;
         }
 
+        if (tool === "add-axes") {
+            const step = spec.axes?.step ?? 20;
+            if (spec.axes) {
+                const nextAxes = { ...spec.axes, originX: pos.x, originY: pos.y };
+                onChange({ ...spec, axes: nextAxes }, true);
+            } else {
+                const base = createDefaultFigureAxes(width, height, "full");
+                const xMin = -Math.max(4, Math.min(8, Math.floor((pos.x - activeViewBox.x - 24) / step)));
+                const xMax = Math.max(4, Math.min(8, Math.floor((activeViewBox.x + activeViewBox.width - pos.x - 24) / step)));
+                const yMax = Math.max(3, Math.min(7, Math.floor((pos.y - activeViewBox.y - 24) / step)));
+                const yMin = -Math.max(3, Math.min(7, Math.floor((activeViewBox.y + activeViewBox.height - pos.y - 24) / step)));
+                onChange(
+                    {
+                        ...spec,
+                        axes: { ...base, originX: pos.x, originY: pos.y, xMin, xMax, yMin, yMax },
+                    },
+                    true
+                );
+            }
+            onSelect({ kind: "axes" });
+            return;
+        }
+
         if (tool === "add-label") {
             const nextLabels = [...spec.labels, { text: "标注", x: pos.x, y: pos.y, fontSize: 14 }];
             onChange({ ...spec, labels: nextLabels }, true);
             const newIdx = nextLabels.length - 1;
             onSelect({ kind: "label", index: newIdx });
-            onRequestFocusLabel?.(newIdx);
+            onEditElement?.({ kind: "label", index: newIdx });
             return;
         }
 
         if (tool === "add-curve") {
             const last = pendingCurvePoints[pendingCurvePoints.length - 1];
-            if (last && Math.hypot(last.x - pos.x, last.y - pos.y) < 3) {
+            if (last && Math.hypot(last.x - pos.x, last.y - pos.y) < 3 * hitScale) {
                 return;
             }
             setPendingCurvePoints((prev) => [...prev, pos]);
@@ -227,7 +671,18 @@ export function FigureCanvas({
         }
 
         if (tool === "add-segment") {
-            const hitIdx = findNearestPointIndex(pos.x, pos.y);
+            const fromPt = pendingSegmentFrom ? pointMap.get(pendingSegmentFrom) : undefined;
+            if (fromPt && Math.hypot(raw.x - fromPt.x, raw.y - fromPt.y) < 3.5 * hitScale) {
+                setPendingSegmentFrom(null);
+                return;
+            }
+
+            const hitIdx = findNearestPointIndex(
+                pos.x,
+                pos.y,
+                8 * hitScale,
+                pendingSegmentFrom ?? undefined
+            );
             let targetId: string;
             let nextPoints = spec.points;
 
@@ -258,7 +713,7 @@ export function FigureCanvas({
         }
 
         if (tool === "add-circle") {
-            const hitIdx = findNearestPointIndex(pos.x, pos.y);
+            const hitIdx = findNearestPointIndex(pos.x, pos.y, 9 * hitScale);
             if (!pendingCircleCenter || !spec.points.some((p) => p.id === pendingCircleCenter)) {
                 let centerId: string;
                 let nextPoints = spec.points;
@@ -275,7 +730,7 @@ export function FigureCanvas({
             } else {
                 const centerPt = pointMap.get(pendingCircleCenter);
                 if (centerPt) {
-                    const radius = Math.max(10, round1(Math.hypot(pos.x - centerPt.x, pos.y - centerPt.y)));
+                    const radius = Math.max(6, round1(Math.hypot(pos.x - centerPt.x, pos.y - centerPt.y)));
                     const nextCircles = [
                         ...spec.circles,
                         { center: pendingCircleCenter, r: radius, style: segmentStyle },
@@ -289,49 +744,207 @@ export function FigureCanvas({
         }
 
         if (tool === "select") {
+            const container = scrollContainerRef.current;
             onSelect(null);
+            dragRecordedRef.current = false;
+            setDragging({
+                kind: "canvas",
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startScrollLeft: container?.scrollLeft ?? 0,
+                startScrollTop: container?.scrollTop ?? 0,
+                startPanX: currentPan.x,
+                startPanY: currentPan.y,
+            });
         }
     };
+
+    const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (tool !== "select" || e.button !== 0) return;
+        if (e.target !== scrollContainerRef.current) return;
+        const container = scrollContainerRef.current;
+        onSelect(null);
+        dragRecordedRef.current = false;
+        setDragging({
+            kind: "canvas",
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startScrollLeft: container?.scrollLeft ?? 0,
+            startScrollTop: container?.scrollTop ?? 0,
+            startPanX: currentPan.x,
+            startPanY: currentPan.y,
+        });
+    };
+
+    const processDragMove = useCallback(
+        (clientX: number, clientY: number) => {
+            if (!dragging) return;
+            if (dragging.kind === "canvas") {
+                const dx = clientX - dragging.startClientX;
+                const dy = clientY - dragging.startClientY;
+                if (hasViewport) {
+                    setPan({
+                        x: Math.round(dragging.startPanX + dx),
+                        y: Math.round(dragging.startPanY + dy),
+                    });
+                    return;
+                }
+                const container = scrollContainerRef.current;
+                const maxScrollX = container
+                    ? Math.max(0, container.scrollWidth - container.clientWidth)
+                    : 0;
+                const maxScrollY = container
+                    ? Math.max(0, container.scrollHeight - container.clientHeight)
+                    : 0;
+
+                let nextPanX = dragging.startPanX;
+                let nextPanY = dragging.startPanY;
+                let panChanged = false;
+
+                if (container && maxScrollX > 1) {
+                    container.scrollLeft = Math.max(
+                        0,
+                        Math.min(maxScrollX, dragging.startScrollLeft - dx)
+                    );
+                } else {
+                    const boundX = Math.max(160, Math.round((container?.clientWidth ?? width) * 0.7));
+                    nextPanX = Math.max(
+                        -boundX,
+                        Math.min(boundX, Math.round(dragging.startPanX + dx))
+                    );
+                    panChanged = true;
+                }
+
+                if (container && maxScrollY > 1) {
+                    container.scrollTop = Math.max(
+                        0,
+                        Math.min(maxScrollY, dragging.startScrollTop - dy)
+                    );
+                } else {
+                    const boundY = Math.max(120, Math.round((container?.clientHeight ?? height) * 0.7));
+                    nextPanY = Math.max(
+                        -boundY,
+                        Math.min(boundY, Math.round(dragging.startPanY + dy))
+                    );
+                    panChanged = true;
+                }
+
+                if (panChanged) {
+                    setPan({ x: nextPanX, y: nextPanY });
+                }
+                return;
+            }
+
+            if (tool !== "select") return;
+
+            if (dragging.kind === "point-label") {
+                const raw = toRawSvgCoords(clientX, clientY);
+                const targetPt = spec.points[dragging.index];
+                if (!targetPt) return;
+                const nextTx = targetPt.x + dragging.startDx + (raw.x - dragging.startRaw.x);
+                const nextTy = targetPt.y + dragging.startDy + (raw.y - dragging.startRaw.y);
+                const nextDx = round1(nextTx - targetPt.x);
+                const nextDy = round1(nextTy - targetPt.y);
+                const shouldRecord = !dragRecordedRef.current;
+                if (shouldRecord) dragRecordedRef.current = true;
+                const nextPoints = spec.points.map((pt, idx) =>
+                    idx === dragging.index ? { ...pt, labelDx: nextDx, labelDy: nextDy } : pt
+                );
+                onChange({ ...spec, points: nextPoints }, shouldRecord);
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+                return;
+            }
+
+            const { snap } = computePosAndSnap(clientX, clientY);
+            const pos = { x: snap.x, y: snap.y };
+            const shouldRecord = !dragRecordedRef.current;
+            if (shouldRecord) dragRecordedRef.current = true;
+
+            if (dragging.kind === "point") {
+                const nextPoints = spec.points.map((pt, idx) =>
+                    idx === dragging.index ? { ...pt, x: pos.x, y: pos.y } : pt
+                );
+                onChange({ ...spec, points: nextPoints }, shouldRecord);
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+            } else if (dragging.kind === "label") {
+                const nextLabels = spec.labels.map((lbl, idx) =>
+                    idx === dragging.index ? { ...lbl, x: pos.x, y: pos.y } : lbl
+                );
+                onChange({ ...spec, labels: nextLabels }, shouldRecord);
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+            } else if (dragging.kind === "curve-point") {
+                const nextCurves = (spec.curves ?? []).map((cv, cIdx) => {
+                    if (cIdx !== dragging.curveIndex) return cv;
+                    const nextPts = cv.points.map((pt, pIdx) =>
+                        pIdx === dragging.pointIndex ? { x: pos.x, y: pos.y } : pt
+                    );
+                    return { ...cv, points: nextPts };
+                });
+                onChange({ ...spec, curves: nextCurves }, shouldRecord);
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+            } else if (dragging.kind === "axes-origin" && spec.axes) {
+                onChange(
+                    { ...spec, axes: { ...spec.axes, originX: pos.x, originY: pos.y } },
+                    shouldRecord
+                );
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+            }
+        },
+        [dragging, tool, hasViewport, width, height, setPan, toRawSvgCoords, spec, onChange, computePosAndSnap]
+    );
 
     const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-        const pos = toSvgCoords(e.clientX, e.clientY);
+        if (dragging?.kind === "canvas" || dragging?.kind === "point-label") {
+            setHoverCoord(null);
+            setHoverSnap(null);
+            processDragMove(e.clientX, e.clientY);
+            return;
+        }
+        const { snap } = computePosAndSnap(e.clientX, e.clientY);
+        const pos = { x: snap.x, y: snap.y };
         setHoverCoord(pos);
+        setHoverSnap(snap);
 
-        if (!dragging) return;
-        if (dragging.kind === "point") {
-            const nextPoints = spec.points.map((pt, idx) =>
-                idx === dragging.index ? { ...pt, x: pos.x, y: pos.y } : pt
-            );
-            onChange({ ...spec, points: nextPoints }, !dragging.recorded);
-            if (!dragging.recorded) {
-                setDragging({ ...dragging, recorded: true });
-            }
-        } else if (dragging.kind === "label") {
-            const nextLabels = spec.labels.map((lbl, idx) =>
-                idx === dragging.index ? { ...lbl, x: pos.x, y: pos.y } : lbl
-            );
-            onChange({ ...spec, labels: nextLabels }, !dragging.recorded);
-            if (!dragging.recorded) {
-                setDragging({ ...dragging, recorded: true });
-            }
-        } else if (dragging.kind === "curve-point") {
-            const nextCurves = (spec.curves ?? []).map((cv, cIdx) => {
-                if (cIdx !== dragging.curveIndex) return cv;
-                const nextPts = cv.points.map((pt, pIdx) =>
-                    pIdx === dragging.pointIndex ? { x: pos.x, y: pos.y } : pt
-                );
-                return { ...cv, points: nextPts };
-            });
-            onChange({ ...spec, curves: nextCurves }, !dragging.recorded);
-            if (!dragging.recorded) {
-                setDragging({ ...dragging, recorded: true });
-            }
+        if (dragging) {
+            processDragMove(e.clientX, e.clientY);
         }
     };
 
-    const stopDragging = () => {
+    const stopDragging = useCallback(() => {
+        dragRecordedRef.current = false;
         setDragging(null);
-    };
+    }, []);
+
+    useEffect(() => {
+        if (!dragging) return;
+        const handleWindowMove = (e: PointerEvent) => {
+            if (e.target && svgRef.current && svgRef.current.contains(e.target as Node)) {
+                return;
+            }
+            processDragMove(e.clientX, e.clientY);
+        };
+        const handleWindowUp = () => {
+            stopDragging();
+        };
+        window.addEventListener("pointermove", handleWindowMove);
+        window.addEventListener("pointerup", handleWindowUp);
+        window.addEventListener("pointercancel", handleWindowUp);
+        return () => {
+            window.removeEventListener("pointermove", handleWindowMove);
+            window.removeEventListener("pointerup", handleWindowUp);
+            window.removeEventListener("pointercancel", handleWindowUp);
+        };
+    }, [dragging, processDragMove, stopDragging]);
 
     const gridLines = useMemo(() => {
         if (!showGrid) return null;
@@ -342,6 +955,11 @@ export function FigureCanvas({
         return { verticals, horizontals };
     }, [showGrid, width, height, gridStep]);
 
+    const axesPrimitives = useMemo(() => {
+        if (!spec.axes) return null;
+        return computeAxesPrimitives(spec.axes, width, height, { unbounded: true });
+    }, [spec.axes, width, height]);
+
     const pendingFromPoint = pendingSegmentFrom ? pointMap.get(pendingSegmentFrom) : undefined;
     const pendingCirclePt = pendingCircleCenter ? pointMap.get(pendingCircleCenter) : undefined;
 
@@ -351,23 +969,87 @@ export function FigureCanvas({
         return buildCurvePathD({ points: pts, mode: "smooth", style: segmentStyle });
     }, [tool, pendingCurvePoints, hoverCoord, segmentStyle]);
 
+    const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+        if (!onZoomChange || (!e.ctrlKey && !e.metaKey)) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+        const nextZoom = Math.max(0.25, Math.min(5, Math.round((zoom + delta) * 100) / 100));
+        if (nextZoom === zoom) return;
+        if (hasViewport && onPanChange && scrollContainerRef.current) {
+            const rect = scrollContainerRef.current.getBoundingClientRect();
+            const sx = e.clientX - rect.left - rect.width / 2;
+            const sy = e.clientY - rect.top - rect.height / 2;
+            const ratio = nextZoom / zoom;
+            onPanChange({
+                x: Math.round(sx * (1 - ratio) + currentPan.x * ratio),
+                y: Math.round(sy * (1 - ratio) + currentPan.y * ratio),
+            });
+        }
+        onZoomChange(nextZoom);
+    };
+
+    const isEmptySpec =
+        !spec.axes &&
+        spec.points.length === 0 &&
+        spec.segments.length === 0 &&
+        spec.circles.length === 0 &&
+        spec.arcs.length === 0 &&
+        (spec.curves?.length ?? 0) === 0 &&
+        spec.labels.length === 0;
+
     return (
-        <div className="space-y-1.5">
-            <div className="relative flex justify-center overflow-hidden rounded-xl border bg-white shadow-inner p-1">
+        <div className={fullscreen || fillHeight ? "flex flex-col flex-1 min-h-0 gap-1.5" : "space-y-1.5"}>
+            <div
+                ref={scrollContainerRef}
+                onWheel={handleWheel}
+                onPointerDown={handleContainerPointerDown}
+                className={`relative rounded-xl border bg-white shadow-inner ${
+                    hasViewport ? "overflow-hidden" : "overflow-auto p-2"
+                } ${
+                    fullscreen || fillHeight
+                        ? "flex-1 min-h-0"
+                        : "h-[420px] sm:h-[520px]"
+                } ${!hasViewport && zoom <= 1 ? "flex items-center justify-center" : ""} ${
+                    spacePanning || tool === "select"
+                        ? dragging?.kind === "canvas"
+                            ? "cursor-grabbing"
+                            : "cursor-grab"
+                        : ""
+                }`}
+            >
                 <svg
                     ref={svgRef}
-                    viewBox={`0 0 ${width} ${height}`}
-                    preserveAspectRatio="xMidYMid meet"
-                    className="block w-full h-auto max-h-[340px] select-none touch-none"
-                    style={{
-                        aspectRatio: `${width} / ${height}`,
-                        cursor:
-                            tool === "select"
-                                ? dragging
-                                    ? "grabbing"
-                                    : "default"
-                                : "crosshair",
-                    }}
+                    viewBox={`${activeViewBox.x} ${activeViewBox.y} ${activeViewBox.width} ${activeViewBox.height}`}
+                    preserveAspectRatio={hasViewport ? "none" : "xMidYMid meet"}
+                    className="block select-none touch-none shrink-0"
+                    style={
+                        hasViewport
+                            ? {
+                                  width: "100%",
+                                  height: "100%",
+                                  cursor:
+                                      spacePanning || tool === "select"
+                                          ? dragging?.kind === "canvas"
+                                              ? "grabbing"
+                                              : "grab"
+                                          : "crosshair",
+                              }
+                            : {
+                                  width: zoom <= 1 ? "100%" : `${zoom * 100}%`,
+                                  height: zoom <= 1 ? "100%" : "auto",
+                                  aspectRatio: `${width} / ${height}`,
+                                  transform:
+                                      currentPan.x !== 0 || currentPan.y !== 0
+                                          ? `translate(${currentPan.x}px, ${currentPan.y}px)`
+                                          : undefined,
+                                  cursor:
+                                      spacePanning || tool === "select"
+                                          ? dragging
+                                              ? "grabbing"
+                                              : "grab"
+                                          : "crosshair",
+                              }
+                    }
                     onPointerDown={handleCanvasPointerDown}
                     onPointerMove={handlePointerMove}
                     onPointerUp={stopDragging}
@@ -378,7 +1060,7 @@ export function FigureCanvas({
                     }}
                     onPointerLeave={() => {
                         setHoverCoord(null);
-                        stopDragging();
+                        setHoverSnap(null);
                     }}
                 >
                     <defs>
@@ -393,43 +1075,263 @@ export function FigureCanvas({
                         >
                             <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#000000" />
                         </marker>
+                        {showGrid && (
+                            <pattern
+                                id="editor-grid-pattern"
+                                width={gridStep}
+                                height={gridStep}
+                                patternUnits="userSpaceOnUse"
+                            >
+                                <line
+                                    x1={0}
+                                    y1={0}
+                                    x2={0}
+                                    y2={gridStep}
+                                    stroke="#cbd5e1"
+                                    strokeWidth={0.75}
+                                    vectorEffect="non-scaling-stroke"
+                                />
+                                <line
+                                    x1={0}
+                                    y1={0}
+                                    x2={gridStep}
+                                    y2={0}
+                                    stroke="#cbd5e1"
+                                    strokeWidth={0.75}
+                                    vectorEffect="non-scaling-stroke"
+                                />
+                                {snapToGrid && (
+                                    <>
+                                        <circle cx={0} cy={0} r={1.1 * hitScale} fill="#94a3b8" />
+                                        <circle cx={gridStep} cy={0} r={1.1 * hitScale} fill="#94a3b8" />
+                                        <circle cx={0} cy={gridStep} r={1.1 * hitScale} fill="#94a3b8" />
+                                        <circle cx={gridStep} cy={gridStep} r={1.1 * hitScale} fill="#94a3b8" />
+                                    </>
+                                )}
+                            </pattern>
+                        )}
                     </defs>
 
-                    {/* 辅助网格与交叉点（仅编辑器内可见，不写入导出 SVG） */}
-                    {gridLines && (
-                        <g className="pointer-events-none" opacity={0.45}>
-                            {gridLines.verticals.map((x) => (
-                                <line key={`vx-${x}`} x1={x} y1={0} x2={x} y2={height} stroke="#cbd5e1" strokeWidth={0.75} />
-                            ))}
-                            {gridLines.horizontals.map((y) => (
-                                <line key={`hy-${y}`} x1={0} y1={y} x2={width} y2={y} stroke="#cbd5e1" strokeWidth={0.75} />
-                            ))}
-                            {snapToGrid &&
-                                gridLines.verticals.map((x) =>
-                                    gridLines.horizontals.map((y) => (
-                                        <circle
-                                            key={`gx-${x}-${y}`}
-                                            cx={x}
-                                            cy={y}
-                                            r={1.1}
-                                            fill="#94a3b8"
-                                        />
-                                    ))
-                                )}
+                    {/* 辅助网格与交叉点（覆盖整个可见视口，仅编辑器内可见，不写入导出 SVG） */}
+                    {showGrid && (
+                        <g className="pointer-events-none" opacity={0.5}>
+                            {hasViewport ? (
+                                <rect
+                                    x={activeViewBox.x}
+                                    y={activeViewBox.y}
+                                    width={activeViewBox.width}
+                                    height={activeViewBox.height}
+                                    fill="url(#editor-grid-pattern)"
+                                />
+                            ) : (
+                                gridLines && (
+                                    <>
+                                        {gridLines.verticals.map((x) => (
+                                            <line
+                                                key={`vx-${x}`}
+                                                x1={x}
+                                                y1={0}
+                                                x2={x}
+                                                y2={height}
+                                                stroke="#cbd5e1"
+                                                strokeWidth={0.75}
+                                            />
+                                        ))}
+                                        {gridLines.horizontals.map((y) => (
+                                            <line
+                                                key={`hy-${y}`}
+                                                x1={0}
+                                                y1={y}
+                                                x2={width}
+                                                y2={y}
+                                                stroke="#cbd5e1"
+                                                strokeWidth={0.75}
+                                            />
+                                        ))}
+                                        {snapToGrid &&
+                                            gridLines.verticals.map((x) =>
+                                                gridLines.horizontals.map((y) => (
+                                                    <circle
+                                                        key={`gx-${x}-${y}`}
+                                                        cx={x}
+                                                        cy={y}
+                                                        r={1.1}
+                                                        fill="#94a3b8"
+                                                    />
+                                                ))
+                                            )}
+                                    </>
+                                )
+                            )}
                         </g>
                     )}
 
-                    {/* 吸附交叉点高亮提示环 */}
-                    {snapToGrid && hoverCoord && (
-                        <circle
-                            cx={hoverCoord.x}
-                            cy={hoverCoord.y}
-                            r={4}
-                            fill="rgba(16, 185, 129, 0.18)"
-                            stroke="#10b981"
-                            strokeWidth={1.2}
-                            className="pointer-events-none"
-                        />
+                    {/* 平面直角坐标系预览与原点拖拽柄 */}
+                    {spec.axes && axesPrimitives && (
+                        <g>
+                            {axesPrimitives.gridLines.map((g, i) => (
+                                <line
+                                    key={`ax-g-${i}`}
+                                    x1={g.x1}
+                                    y1={g.y1}
+                                    x2={g.x2}
+                                    y2={g.y2}
+                                    stroke="#e2e8f0"
+                                    strokeWidth={1}
+                                    className="pointer-events-none"
+                                />
+                            ))}
+                            <line
+                                x1={axesPrimitives.xAxis.x1}
+                                y1={axesPrimitives.xAxis.y1}
+                                x2={axesPrimitives.xAxis.x2}
+                                y2={axesPrimitives.xAxis.y2}
+                                stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
+                                strokeWidth={1.6}
+                                markerEnd="url(#editor-arrow)"
+                                data-figure-hit="axes-x"
+                                className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
+                                onPointerDown={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                }}
+                                onDoubleClick={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                    onEditElement?.({ kind: "axes" });
+                                }}
+                            />
+                            <line
+                                x1={axesPrimitives.yAxis.x1}
+                                y1={axesPrimitives.yAxis.y1}
+                                x2={axesPrimitives.yAxis.x2}
+                                y2={axesPrimitives.yAxis.y2}
+                                stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
+                                strokeWidth={1.6}
+                                markerEnd="url(#editor-arrow)"
+                                data-figure-hit="axes-y"
+                                className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
+                                onPointerDown={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                }}
+                                onDoubleClick={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                    onEditElement?.({ kind: "axes" });
+                                }}
+                            />
+                            {axesPrimitives.ticks.map((tk, i) => (
+                                <line
+                                    key={`ax-tk-${i}`}
+                                    x1={tk.x1}
+                                    y1={tk.y1}
+                                    x2={tk.x2}
+                                    y2={tk.y2}
+                                    stroke="#000000"
+                                    strokeWidth={1.2}
+                                    className="pointer-events-none"
+                                />
+                            ))}
+                            {axesPrimitives.tickLabels.map((tl, i) => (
+                                <text
+                                    key={`ax-tl-${i}`}
+                                    x={tl.x}
+                                    y={tl.y}
+                                    fontFamily="sans-serif"
+                                    fontSize={10}
+                                    textAnchor={tl.anchor}
+                                    fill="#334155"
+                                    className="pointer-events-none"
+                                >
+                                    {tl.text}
+                                </text>
+                            ))}
+                            {axesPrimitives.axisLabels.map((al, i) => (
+                                <text
+                                    key={`ax-lbl-${i}`}
+                                    x={al.x}
+                                    y={al.y}
+                                    fontFamily="serif"
+                                    fontSize={13}
+                                    fontStyle={al.italic ? "italic" : "normal"}
+                                    textAnchor="middle"
+                                    fill="#000000"
+                                    className="pointer-events-none"
+                                >
+                                    {al.text}
+                                </text>
+                            ))}
+                            {tool === "select" && (
+                                <circle
+                                    cx={spec.axes.originX}
+                                    cy={spec.axes.originY}
+                                    r={7}
+                                    fill={
+                                        selection?.kind === "axes"
+                                            ? "rgba(16, 185, 129, 0.22)"
+                                            : "rgba(99, 102, 241, 0.14)"
+                                    }
+                                    stroke={selection?.kind === "axes" ? "#059669" : "#6366f1"}
+                                    strokeWidth={1.2}
+                                    strokeDasharray="2,2"
+                                    data-figure-hit="axes-origin"
+                                    className="cursor-grab active:cursor-grabbing"
+                                    onPointerDown={(e) => {
+                                        e.stopPropagation();
+                                        dragRecordedRef.current = false;
+                                        onSelect({ kind: "axes" });
+                                        setDragging({ kind: "axes-origin", recorded: false });
+                                    }}
+                                    onDoubleClick={(e) => {
+                                        e.stopPropagation();
+                                        onSelect({ kind: "axes" });
+                                        onEditElement?.({ kind: "axes" });
+                                    }}
+                                />
+                            )}
+                        </g>
+                    )}
+
+                    {/* 智能吸附高亮提示与平行/垂直参考线 */}
+                    {hoverCoord && (snapToGrid || (hoverSnap && hoverSnap.kind !== "free")) && (
+                        <g className="pointer-events-none">
+                            {hoverSnap?.lineGuide && (
+                                <>
+                                    <line
+                                        x1={hoverSnap.lineGuide.segAx}
+                                        y1={hoverSnap.lineGuide.segAy}
+                                        x2={hoverSnap.lineGuide.segBx}
+                                        y2={hoverSnap.lineGuide.segBy}
+                                        stroke="#10b981"
+                                        strokeWidth={2.2}
+                                        strokeDasharray="4,2"
+                                        opacity={0.75}
+                                    />
+                                    {hoverSnap.lineGuide.footX !== undefined &&
+                                        hoverSnap.lineGuide.footY !== undefined && (
+                                            <circle
+                                                cx={hoverSnap.lineGuide.footX}
+                                                cy={hoverSnap.lineGuide.footY}
+                                                r={3}
+                                                fill="#10b981"
+                                            />
+                                        )}
+                                </>
+                            )}
+                            <circle
+                                cx={hoverCoord.x}
+                                cy={hoverCoord.y}
+                                r={hoverSnap && hoverSnap.kind !== "grid" && hoverSnap.kind !== "free" ? 4.5 : 3.5}
+                                fill="rgba(16, 185, 129, 0.22)"
+                                stroke="#10b981"
+                                strokeWidth={1.3}
+                            />
+                        </g>
                     )}
 
                     {/* 圆 */}
@@ -440,50 +1342,84 @@ export function FigureCanvas({
                         if (!r) return null;
                         const isSelected = selection?.kind === "circle" && selection.index === idx;
                         return (
-                            <circle
-                                key={`circle-${idx}`}
-                                cx={center.x}
-                                cy={center.y}
-                                r={r}
-                                fill={c.fill === "light" ? "rgba(0,0,0,0.06)" : "none"}
-                                stroke={isSelected ? "#059669" : "#000000"}
-                                strokeWidth={isSelected ? 2.8 : 2}
-                                strokeDasharray={c.style === "dashed" ? "5,4" : undefined}
-                                className={tool === "select" ? "cursor-pointer" : undefined}
-                                onPointerDown={(e) => {
-                                    if (tool !== "select") return;
-                                    e.stopPropagation();
-                                    onSelect({ kind: "circle", index: idx });
-                                }}
-                            />
+                            <g key={`circle-${idx}`}>
+                                <circle
+                                    cx={center.x}
+                                    cy={center.y}
+                                    r={r}
+                                    fill={c.fill === "light" ? "rgba(0,0,0,0.06)" : "none"}
+                                    stroke={isSelected ? "#059669" : "#000000"}
+                                    strokeWidth={isSelected ? 2.8 : 2}
+                                    strokeDasharray={c.style === "dashed" ? "5,4" : undefined}
+                                    className="pointer-events-none"
+                                />
+                                <circle
+                                    cx={center.x}
+                                    cy={center.y}
+                                    r={r}
+                                    fill="none"
+                                    stroke="transparent"
+                                    strokeWidth={12}
+                                    data-figure-hit={`circle-${idx}`}
+                                    className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
+                                    onPointerDown={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "circle", index: idx });
+                                    }}
+                                    onDoubleClick={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "circle", index: idx });
+                                        onEditElement?.({ kind: "circle", index: idx });
+                                    }}
+                                />
+                            </g>
                         );
                     })}
 
-                    {/* 圆弧 */}
+                    {/* 圆弧与直角标记 */}
                     {spec.arcs.map((a, idx) => {
                         const center = resolveCircleCenter(a, pointMap);
                         if (!center) return null;
                         const r = resolveCircleRadius(a, center, pointMap);
                         if (!r) return null;
-                        const d = buildArcPathD(center.x, center.y, r, a.startAngle, a.endAngle);
+                        const d = a.rightAngle
+                            ? buildRightAnglePathD(center.x, center.y, r, a.startAngle, a.endAngle)
+                            : buildArcPathD(center.x, center.y, r, a.startAngle, a.endAngle);
                         if (!d) return null;
                         const isSelected = selection?.kind === "arc" && selection.index === idx;
                         return (
-                            <path
-                                key={`arc-${idx}`}
-                                d={d}
-                                fill="none"
-                                stroke={isSelected ? "#059669" : "#000000"}
-                                strokeWidth={isSelected ? 2.8 : 2}
-                                strokeLinecap="round"
-                                strokeDasharray={a.style === "dashed" ? "5,4" : undefined}
-                                className={tool === "select" ? "cursor-pointer" : undefined}
-                                onPointerDown={(e) => {
-                                    if (tool !== "select") return;
-                                    e.stopPropagation();
-                                    onSelect({ kind: "arc", index: idx });
-                                }}
-                            />
+                            <g key={`arc-${idx}`}>
+                                <path
+                                    d={d}
+                                    fill="none"
+                                    stroke={isSelected ? "#059669" : "#000000"}
+                                    strokeWidth={isSelected ? 2.6 : a.rightAngle ? 1.6 : 2}
+                                    strokeLinecap={a.rightAngle ? "square" : "round"}
+                                    strokeDasharray={!a.rightAngle && a.style === "dashed" ? "5,4" : undefined}
+                                    className="pointer-events-none"
+                                />
+                                <path
+                                    d={d}
+                                    fill="none"
+                                    stroke="transparent"
+                                    strokeWidth={12}
+                                    data-figure-hit={`arc-${idx}`}
+                                    className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
+                                    onPointerDown={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "arc", index: idx });
+                                    }}
+                                    onDoubleClick={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "arc", index: idx });
+                                        onEditElement?.({ kind: "arc", index: idx });
+                                    }}
+                                />
+                            </g>
                         );
                     })}
 
@@ -499,11 +1435,18 @@ export function FigureCanvas({
                                     fill="none"
                                     stroke="transparent"
                                     strokeWidth={12}
+                                    data-figure-hit={`curve-${idx}`}
                                     className={tool === "select" ? "cursor-pointer" : undefined}
                                     onPointerDown={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
                                         onSelect({ kind: "curve", index: idx });
+                                    }}
+                                    onDoubleClick={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "curve", index: idx });
+                                        onEditElement?.({ kind: "curve", index: idx });
                                     }}
                                 />
                                 <path
@@ -531,6 +1474,7 @@ export function FigureCanvas({
                                             className="cursor-grab active:cursor-grabbing"
                                             onPointerDown={(e) => {
                                                 e.stopPropagation();
+                                                dragRecordedRef.current = false;
                                                 setDragging({
                                                     kind: "curve-point",
                                                     curveIndex: idx,
@@ -576,6 +1520,16 @@ export function FigureCanvas({
                         const p2 = pointMap.get(seg.to);
                         if (!p1 || !p2) return null;
                         const isSelected = selection?.kind === "segment" && selection.index === idx;
+                        const isAnglePicked = tool === "add-angle" && pendingAngleFirst?.index === idx;
+                        const isAngleHover = tool === "add-angle" && hoveredSegmentIdx === idx;
+                        const segInteractive = tool === "select" || tool === "add-angle";
+                        const segStroke = isAnglePicked
+                            ? "#0284c7"
+                            : isAngleHover
+                            ? "#0ea5e9"
+                            : isSelected
+                            ? "#059669"
+                            : "#000000";
                         return (
                             <g key={`seg-${idx}`}>
                                 <line
@@ -585,11 +1539,30 @@ export function FigureCanvas({
                                     y2={p2.y}
                                     stroke="transparent"
                                     strokeWidth={12}
-                                    className={tool === "select" ? "cursor-pointer" : undefined}
+                                    data-figure-hit={`segment-${idx}`}
+                                    className={segInteractive ? "cursor-pointer" : undefined}
+                                    onPointerEnter={() => {
+                                        if (tool === "add-angle") setHoveredSegmentIdx(idx);
+                                    }}
+                                    onPointerLeave={() => {
+                                        if (tool === "add-angle") {
+                                            setHoveredSegmentIdx((prev) => (prev === idx ? null : prev));
+                                        }
+                                    }}
                                     onPointerDown={(e) => {
+                                        if (tool === "add-angle") {
+                                            handleSegmentAngleClick(idx, e);
+                                            return;
+                                        }
                                         if (tool !== "select") return;
                                         e.stopPropagation();
                                         onSelect({ kind: "segment", index: idx });
+                                    }}
+                                    onDoubleClick={(e) => {
+                                        if (tool !== "select") return;
+                                        e.stopPropagation();
+                                        onSelect({ kind: "segment", index: idx });
+                                        onEditElement?.({ kind: "segment", index: idx });
                                     }}
                                 />
                                 <line
@@ -597,8 +1570,8 @@ export function FigureCanvas({
                                     y1={p1.y}
                                     x2={p2.x}
                                     y2={p2.y}
-                                    stroke={isSelected ? "#059669" : "#000000"}
-                                    strokeWidth={isSelected ? 3 : seg.strokeWidth || 2}
+                                    stroke={segStroke}
+                                    strokeWidth={isSelected || isAnglePicked ? 3 : isAngleHover ? 2.6 : seg.strokeWidth || 2}
                                     strokeLinecap="round"
                                     strokeDasharray={seg.style === "dashed" ? "5,4" : undefined}
                                     markerEnd={seg.arrow ? "url(#editor-arrow)" : undefined}
@@ -634,21 +1607,61 @@ export function FigureCanvas({
                         />
                     )}
 
-                    {/* 点与点名标签 */}
+                    {/* 点与点名标签（无默认虚线圆，仅选中/悬停/待连线起点时显示简洁提示圈） */}
                     {spec.points.map((pt, idx) => {
                         const isSelected = selection?.kind === "point" && selection.index === idx;
+                        const isHovered = tool === "select" && hoveredPointIdx === idx;
                         const isPending =
                             (tool === "add-segment" && pendingSegmentFrom === pt.id) ||
                             (tool === "add-circle" && pendingCircleCenter === pt.id);
                         const displayLabel = pt.label !== undefined ? pt.label : pt.id;
                         const offset = computeAutoPointLabelOffset(pt, pointMap, spec.segments);
-                        const tx = Math.max(10, Math.min(width - 10, pt.x + offset.dx));
-                        const ty = Math.max(14, Math.min(height - 6, pt.y + offset.dy));
+                        const tx = pt.x + offset.dx;
+                        const ty = pt.y + offset.dy;
 
                         return (
                             <g key={`pt-${pt.id}-${idx}`}>
                                 {pt.showDot && (
                                     <circle cx={pt.x} cy={pt.y} r={2.8} fill="#000000" className="pointer-events-none" />
+                                )}
+                                {(isPending || isSelected || isHovered) && (
+                                    <circle
+                                        cx={pt.x}
+                                        cy={pt.y}
+                                        r={isPending ? 5 : 7}
+                                        fill={
+                                            isPending
+                                                ? "rgba(16, 185, 129, 0.28)"
+                                                : "rgba(16, 185, 129, 0.14)"
+                                        }
+                                        stroke="#059669"
+                                        strokeWidth={1.4}
+                                        className="pointer-events-none"
+                                    />
+                                )}
+                                {tool === "select" && (
+                                    <circle
+                                        cx={pt.x}
+                                        cy={pt.y}
+                                        r={10}
+                                        fill="transparent"
+                                        stroke="none"
+                                        data-figure-hit={`point-${idx}`}
+                                        className="cursor-grab active:cursor-grabbing"
+                                        onPointerEnter={() => setHoveredPointIdx(idx)}
+                                        onPointerLeave={() => setHoveredPointIdx((prev) => (prev === idx ? null : prev))}
+                                        onPointerDown={(e) => {
+                                            e.stopPropagation();
+                                            dragRecordedRef.current = false;
+                                            onSelect({ kind: "point", index: idx });
+                                            setDragging({ kind: "point", index: idx, recorded: false });
+                                        }}
+                                        onDoubleClick={(e) => {
+                                            e.stopPropagation();
+                                            onSelect({ kind: "point", index: idx });
+                                            onEditElement?.({ kind: "point", index: idx });
+                                        }}
+                                    />
                                 )}
                                 {displayLabel.trim() && (
                                     <text
@@ -659,33 +1672,37 @@ export function FigureCanvas({
                                         fontWeight="bold"
                                         textAnchor="middle"
                                         fill={isSelected ? "#059669" : "#000000"}
-                                        className="pointer-events-none"
+                                        data-figure-hit={`point-label-${idx}`}
+                                        className={
+                                            tool === "select"
+                                                ? "cursor-grab active:cursor-grabbing"
+                                                : "pointer-events-none"
+                                        }
+                                        onPointerDown={(e) => {
+                                            if (tool !== "select") return;
+                                            e.stopPropagation();
+                                            dragRecordedRef.current = false;
+                                            const raw = toRawSvgCoords(e.clientX, e.clientY);
+                                            onSelect({ kind: "point", index: idx });
+                                            setDragging({
+                                                kind: "point-label",
+                                                index: idx,
+                                                startRaw: raw,
+                                                startDx: tx - pt.x,
+                                                startDy: ty - pt.y,
+                                                recorded: false,
+                                            });
+                                        }}
+                                        onDoubleClick={(e) => {
+                                            if (tool !== "select") return;
+                                            e.stopPropagation();
+                                            onSelect({ kind: "point", index: idx });
+                                            onEditElement?.({ kind: "point", index: idx });
+                                        }}
                                     >
                                         {displayLabel.trim()}
                                     </text>
                                 )}
-                                <circle
-                                    cx={pt.x}
-                                    cy={pt.y}
-                                    r={10}
-                                    fill={
-                                        isPending
-                                            ? "rgba(16, 185, 129, 0.25)"
-                                            : isSelected
-                                            ? "rgba(16, 185, 129, 0.16)"
-                                            : "rgba(59, 130, 246, 0.08)"
-                                    }
-                                    stroke={isPending || isSelected ? "#059669" : "#3b82f6"}
-                                    strokeWidth={isPending || isSelected ? 1.8 : 0.8}
-                                    strokeDasharray={isSelected || isPending ? undefined : "2,2"}
-                                    className={tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}
-                                    onPointerDown={(e) => {
-                                        if (tool !== "select") return;
-                                        e.stopPropagation();
-                                        onSelect({ kind: "point", index: idx });
-                                        setDragging({ kind: "point", index: idx, recorded: false });
-                                    }}
-                                />
                             </g>
                         );
                     })}
@@ -696,12 +1713,20 @@ export function FigureCanvas({
                         return (
                             <g
                                 key={`lbl-${idx}`}
-                                className={tool === "select" ? "cursor-grab active:cursor-grabbing" : undefined}
+                                data-figure-hit={`label-${idx}`}
+                                className={tool === "select" ? "cursor-grab active:cursor-grabbing" : "pointer-events-none"}
                                 onPointerDown={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
+                                    dragRecordedRef.current = false;
                                     onSelect({ kind: "label", index: idx });
                                     setDragging({ kind: "label", index: idx, recorded: false });
+                                }}
+                                onDoubleClick={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "label", index: idx });
+                                    onEditElement?.({ kind: "label", index: idx });
                                 }}
                             >
                                 <text
@@ -730,6 +1755,34 @@ export function FigureCanvas({
                         );
                     })}
                 </svg>
+
+                {/* 空白画布引导提示 */}
+                {isEmptySpec && (
+                    <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center p-4 text-center">
+                        <span className="text-xs text-slate-300">
+                            整个白色可见区域均可自由绘制 · 按住空格或鼠标中键可拖动画布，Ctrl + 滚轮缩放
+                        </span>
+                    </div>
+                )}
+
+                {/* 平移或缩放画布后的快捷复位按钮 */}
+                {(currentPan.x !== 0 || currentPan.y !== 0 || zoom !== 1) && (
+                    <div className="absolute top-2 right-2">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                                setPan({ x: 0, y: 0 });
+                                onZoomChange?.(1);
+                            }}
+                            className="h-6 px-2 text-[11px] shadow-sm"
+                            aria-label="复位画布位置"
+                        >
+                            复位画布
+                        </Button>
+                    </div>
+                )}
 
                 {/* 画曲线过程中的快捷完成按钮 */}
                 {tool === "add-curve" && pendingCurvePoints.length > 0 && (
@@ -761,15 +1814,19 @@ export function FigureCanvas({
                 )}
             </div>
 
-            {/* 操作提示与当前坐标 */}
+            {/* 操作提示与当前坐标 / 吸附状态 */}
             <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
                 <span>
-                    {tool === "select" && "提示：直接拖拽点、曲线控制点或文本调整位置；点击图元可选中编辑。"}
-                    {tool === "add-point" && "点击画布任意位置添加新顶点。"}
+                    {tool === "select" && "提示：拖拽点、点字母、坐标系原点、曲线或文本；拖拽空白处可移动画布，双击元素可修改参数，Delete 删除选中项。"}
+                    {tool === "add-point" && "点击画布任意位置添加新顶点（支持吸附线段/中点/圆周/网格）。"}
                     {tool === "add-segment" &&
                         (pendingSegmentFrom
-                            ? `已选起点「${pendingSegmentFrom}」，请点击终点完成连线（可点空白处自动新建点）。`
-                            : "依次点击两个点（或画布空白处）连接线段。")}
+                            ? `已选起点「${pendingSegmentFrom}」，点击终点连线（支持水平/竖直、平行 ∥、垂直 ⊥、垂足与线上吸附）。`
+                            : "依次点击两个点（或线段/空白处）连接线段；支持水平/竖直、平行与垂直吸附。")}
+                    {tool === "add-angle" &&
+                        (pendingAngleFirst
+                            ? `已选第 1 条线（${spec.segments[pendingAngleFirst.index]?.from ?? ""}${spec.segments[pendingAngleFirst.index]?.to ?? ""}），请点击第 2 条相交线自动标角/直角（Esc 取消）。`
+                            : "依次点击两条相交线段，自动标注夹角度数或直角标记 ┐。")}
                     {tool === "add-circle" &&
                         (pendingCircleCenter
                             ? `已选圆心「${pendingCircleCenter}」，请点击圆周位置确定半径。`
@@ -778,13 +1835,22 @@ export function FigureCanvas({
                         (pendingCurvePoints.length >= 2
                             ? "继续点击添加曲线经过点，双击画布或按 Enter / 点「完成曲线」结束。"
                             : "依次点击曲线经过的 2 个及以上点（如抛物线左点、顶点、右点）。")}
-                    {tool === "add-label" && "点击画布任意位置添加文本标注（支持数学符号与下标）。"}
+                    {tool === "add-axes" && "点击画布任意位置放置（或移动）平面直角坐标系原点；双击坐标轴可改刻度。"}
+                    {tool === "add-label" && "点击画布任意位置添加文本标注，随后可直接编辑文字与数学符号。"}
                 </span>
-                {hoverCoord && (
-                    <span className="font-mono shrink-0 ml-2">
-                        ({Math.round(hoverCoord.x)}, {Math.round(hoverCoord.y)})
-                    </span>
-                )}
+                <span className="font-mono shrink-0 ml-2 flex items-center gap-1.5">
+                    {tool === "add-angle" && angleFeedback && (
+                        <span className="rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-sans font-medium">
+                            {angleFeedback}
+                        </span>
+                    )}
+                    {hoverSnap?.label && (
+                        <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-sans font-medium">
+                            {hoverSnap.label}
+                        </span>
+                    )}
+                    {hoverCoord && `(${Math.round(hoverCoord.x)}, ${Math.round(hoverCoord.y)})`}
+                </span>
             </div>
         </div>
     );

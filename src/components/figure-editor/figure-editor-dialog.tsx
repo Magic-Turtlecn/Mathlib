@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import {
     createEmptyFigureSpec,
+    normalizeFigureSpecBounds,
     parseSvgToFigureSpec,
     serializeFigureSpecToSvg,
     type FigureSpec,
@@ -38,6 +39,7 @@ export function FigureEditorDialog({
     initialSvg,
     onSave,
 }: FigureEditorDialogProps) {
+    const [isNewDrawing] = useState<boolean>(() => !initialSpec && !initialSvg);
     const [draftSpec, setDraftSpec] = useState<FigureSpec>(() => {
         if (initialSpec) return initialSpec;
         if (initialSvg) {
@@ -51,15 +53,21 @@ export function FigureEditorDialog({
     const handleSave = async () => {
         setSaving(true);
         try {
-            const serialized = serializeFigureSpecToSvg(draftSpec);
+            const normalizedSpec = normalizeFigureSpecBounds(draftSpec, {
+                tight: isNewDrawing,
+                rescale: true,
+            });
+            const serialized = serializeFigureSpecToSvg(normalizedSpec);
             const hasAnyElement =
-                draftSpec.points.length > 0 ||
-                draftSpec.segments.length > 0 ||
-                draftSpec.circles.length > 0 ||
-                draftSpec.arcs.length > 0 ||
-                draftSpec.labels.length > 0;
+                Boolean(normalizedSpec.axes) ||
+                normalizedSpec.points.length > 0 ||
+                normalizedSpec.segments.length > 0 ||
+                normalizedSpec.circles.length > 0 ||
+                normalizedSpec.arcs.length > 0 ||
+                (normalizedSpec.curves?.length ?? 0) > 0 ||
+                normalizedSpec.labels.length > 0;
             await onSave({
-                figureSpec: hasAnyElement ? draftSpec : null,
+                figureSpec: hasAnyElement ? normalizedSpec : null,
                 figureSvg: serialized,
             });
             onOpenChange(false);
@@ -70,19 +78,19 @@ export function FigureEditorDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
-                <DialogHeader className="px-6 py-4 border-b bg-muted/20 flex-shrink-0">
+            <DialogContent className="w-[96vw] max-w-7xl h-[92vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+                <DialogHeader className="px-6 py-3.5 border-b bg-muted/20 flex-shrink-0">
                     <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
                         <Shapes className="h-5 w-5 text-emerald-600" />
                         编辑平面图结构
                     </DialogTitle>
                     <DialogDescription className="text-xs">
-                        自由拖拽与修改点、线段（实/虚线）、圆/圆弧和文本标注；保存后将自动序列化为标准 SVG 存入题库。
+                        可见白色区域均可自由绘制点、线、圆/弧、曲线、坐标系与文本标注；保存时自动适配图形边界生成标准 SVG。
                     </DialogDescription>
                 </DialogHeader>
 
-                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                    <FigureSpecEditor value={draftSpec} onChange={setDraftSpec} />
+                <div className="flex-1 min-h-0 flex flex-col p-3 sm:p-4">
+                    <FigureSpecEditor value={draftSpec} onChange={setDraftSpec} fillHeight />
                 </div>
 
                 <DialogFooter className="px-6 py-3 border-t bg-muted/20 flex-shrink-0">

@@ -2,8 +2,10 @@ export type FigureTool =
     | "select"
     | "add-point"
     | "add-segment"
+    | "add-angle"
     | "add-circle"
     | "add-curve"
+    | "add-axes"
     | "add-label";
 
 export type FigureSelection =
@@ -13,6 +15,5 @@ export type FigureSelection =
     | { kind: "arc"; index: number }
     | { kind: "curve"; index: number }
     | { kind: "label"; index: number }
+    | { kind: "axes" }
     | null;
-
-export type FigureElementTab = "points" | "segments" | "circles" | "curves" | "labels";

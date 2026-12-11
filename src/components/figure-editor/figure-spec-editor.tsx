@@ -1,64 +1,103 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
+    Axis3d,
     Circle as CircleIcon,
+    Compass,
     Grid3x3,
     Magnet,
     MapPin,
+    Maximize2,
+    Minimize2,
     MousePointer2,
+    Pencil,
+    Scan,
     Slash,
     Spline,
     Trash2,
     Type,
     Undo2,
+    ZoomIn,
+    ZoomOut,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+    createDefaultFigureAxes,
     createEmptyFigureSpec,
     DEFAULT_FIGURE_HEIGHT,
     DEFAULT_FIGURE_WIDTH,
+    normalizeFigureSpecBounds,
     type FigureSpec,
 } from "@/lib/figure-spec";
 import { DEFAULT_GRID_STEP, FigureCanvas } from "./figure-canvas";
-import { FigureElementsPanel } from "./figure-elements-panel";
-import type { FigureElementTab, FigureSelection, FigureTool } from "./types";
+import { FigureElementEditorDialog } from "./figure-element-editor-dialog";
+import { formatSelectionSummary, removeSelectionFromSpec } from "./figure-spec-mutations";
+import type { FigureSelection, FigureTool } from "./types";
 
 interface FigureSpecEditorProps {
     value: FigureSpec;
     onChange: (next: FigureSpec) => void;
     compact?: boolean;
+    fillHeight?: boolean;
 }
 
 const MAX_UNDO_STEPS = 30;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 5;
+
+const TOOLS: Array<{ id: FigureTool; label: string; icon: typeof MousePointer2 }> = [
+    { id: "select", label: "选择/移动", icon: MousePointer2 },
+    { id: "add-point", label: "加点", icon: MapPin },
+    { id: "add-segment", label: "连线", icon: Slash },
+    { id: "add-angle", label: "标角/直角", icon: Compass },
+    { id: "add-circle", label: "画圆", icon: CircleIcon },
+    { id: "add-curve", label: "画曲线", icon: Spline },
+    { id: "add-axes", label: "坐标系", icon: Axis3d },
+    { id: "add-label", label: "加文本", icon: Type },
+];
 
 /**
  * 2D 平面图「图结构」可视化编辑器。
- * 支持画布点击/拖拽、交叉点吸附开关、曲线绘制、精确长度/角度设置与数学符号标注。
+ * 支持画布自由绘制、交叉点与几何吸附、点击两条线自动标角/直角、双击元素修改参数及全屏高倍放大。
  */
-export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpecEditorProps) {
+export function FigureSpecEditor({
+    value,
+    onChange,
+    compact = false,
+    fillHeight = false,
+}: FigureSpecEditorProps) {
     const [tool, setTool] = useState<FigureTool>("select");
+    const [toolSession, setToolSession] = useState(0);
     const [segmentStyle, setSegmentStyle] = useState<"solid" | "dashed">("solid");
-    const [showGrid, setShowGrid] = useState(true);
-    const [snapToGrid, setSnapToGrid] = useState(true);
+    const [showGrid, setShowGrid] = useState(false);
+    const [snapToGrid, setSnapToGrid] = useState(false);
+    const [zoom, setZoom] = useState<number>(1);
+    const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const [isFullscreen, setIsFullscreen] = useState(false);
     const [selection, setSelection] = useState<FigureSelection>(null);
-    const [activeTab, setActiveTab] = useState<FigureElementTab>("points");
+    const [editingElement, setEditingElement] = useState<FigureSelection>(null);
     const [undoStack, setUndoStack] = useState<FigureSpec[]>([]);
-    const [focusLabelIndex, setFocusLabelIndex] = useState<number | null>(null);
 
-    const handleSpecChange = (next: FigureSpec, recordUndo: boolean = true) => {
-        if (recordUndo) {
-            setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), value]);
-        }
-        onChange(next);
-    };
+    const handleSpecChange = useCallback(
+        (next: FigureSpec, recordUndo: boolean = true) => {
+            if (recordUndo) {
+                setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), value]);
+            }
+            onChange(next);
+        },
+        [onChange, value]
+    );
 
     const handleUndo = () => {
         if (undoStack.length === 0) return;
         const previous = undoStack[undoStack.length - 1];
         setUndoStack((prev) => prev.slice(0, -1));
         onChange(previous);
+        setSelection(null);
+        setEditingElement(null);
     };
 
     const handleClear = () => {
@@ -70,35 +109,89 @@ export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpe
             true
         );
         setSelection(null);
+        setEditingElement(null);
+        setPanOffset({ x: 0, y: 0 });
     };
 
-    const handleSelect = (sel: FigureSelection) => {
-        setSelection(sel);
-        if (!sel) return;
-        if (sel.kind === "point") setActiveTab("points");
-        else if (sel.kind === "segment") setActiveTab("segments");
-        else if (sel.kind === "circle" || sel.kind === "arc") setActiveTab("circles");
-        else if (sel.kind === "curve") setActiveTab("curves");
-        else if (sel.kind === "label") setActiveTab("labels");
+    const handleSelectTool = (nextTool: FigureTool) => {
+        setTool(nextTool);
+        setToolSession((s) => s + 1);
+        if (nextTool === "add-axes" && !value.axes) {
+            const w = value.width || DEFAULT_FIGURE_WIDTH;
+            const h = value.height || DEFAULT_FIGURE_HEIGHT;
+            handleSpecChange({ ...value, axes: createDefaultFigureAxes(w, h, "full") }, true);
+            setSelection({ kind: "axes" });
+        }
     };
 
-    const tools: Array<{ id: FigureTool; label: string; icon: typeof MousePointer2 }> = [
-        { id: "select", label: "选择/移动", icon: MousePointer2 },
-        { id: "add-point", label: "加点", icon: MapPin },
-        { id: "add-segment", label: "连线", icon: Slash },
-        { id: "add-circle", label: "画圆", icon: CircleIcon },
-        { id: "add-curve", label: "画曲线", icon: Spline },
-        { id: "add-label", label: "加文本", icon: Type },
-    ];
+    // 支持 Delete / Backspace 快捷删除当前选中图元
+    useEffect(() => {
+        if (!selection || editingElement) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "Delete" && e.key !== "Backspace") return;
+            const target = e.target as HTMLElement | null;
+            if (
+                target &&
+                (target.tagName === "INPUT" ||
+                    target.tagName === "TEXTAREA" ||
+                    target.tagName === "SELECT" ||
+                    target.isContentEditable)
+            ) {
+                return;
+            }
+            e.preventDefault();
+            handleSpecChange(removeSelectionFromSpec(value, selection), true);
+            setSelection(null);
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [selection, editingElement, value, handleSpecChange]);
 
     const curvesCount = (value.curves ?? []).length;
 
-    return (
-        <div className="space-y-3">
-            {/* 工具栏 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-2">
+    const applyZoom = useCallback((nextZoom: number) => {
+        setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom)));
+    }, []);
+
+    const cycleZoom = () => {
+        const next =
+            zoom < 1
+                ? 1
+                : zoom < 1.5
+                ? 1.5
+                : zoom < 2
+                ? 2
+                : zoom < 3
+                ? 3
+                : zoom < 4
+                ? 4
+                : zoom < 5
+                ? 5
+                : 1;
+        applyZoom(next);
+    };
+
+    const handleFitToContent = () => {
+        const fitted = normalizeFigureSpecBounds(value, { tight: true });
+        if (fitted !== value) {
+            handleSpecChange(fitted, true);
+        }
+        setPanOffset({ x: 0, y: 0 });
+        setZoom(1);
+    };
+
+    const renderWorkspace = (fullscreenMode: boolean) => (
+        <div
+            className={
+                fullscreenMode || fillHeight
+                    ? "flex flex-col h-full min-h-0 gap-2.5"
+                    : "space-y-2.5"
+            }
+        >
+            {/* 顶部工具栏 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-2 shrink-0">
                 <div className="flex flex-wrap items-center gap-1">
-                    {tools.map((item) => {
+                    {TOOLS.map((item) => {
                         const Icon = item.icon;
                         const active = tool === item.id;
                         return (
@@ -107,7 +200,7 @@ export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpe
                                 type="button"
                                 variant={active ? "default" : "ghost"}
                                 size="sm"
-                                onClick={() => setTool(item.id)}
+                                onClick={() => handleSelectTool(item.id)}
                                 className="h-7 px-2 text-xs gap-1"
                             >
                                 <Icon className="h-3.5 w-3.5" />
@@ -133,6 +226,42 @@ export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpe
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
+                    {/* 缩放控制（25% ~ 500%） */}
+                    <div className="flex items-center rounded-md border bg-background px-0.5 mr-1">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => applyZoom(Math.max(MIN_ZOOM, Math.round((zoom - 0.25) * 100) / 100))}
+                            disabled={zoom <= MIN_ZOOM}
+                            className="h-6 w-6 p-0"
+                            aria-label="缩小画布"
+                            title="缩小画布以查看更多区域（最小 25%，也可用 Ctrl + 滚轮）"
+                        >
+                            <ZoomOut className="h-3.5 w-3.5" />
+                        </Button>
+                        <button
+                            type="button"
+                            onClick={cycleZoom}
+                            className="px-1.5 text-[11px] font-mono text-muted-foreground hover:text-foreground min-w-[44px] text-center"
+                            title="点击循环切换倍率（最大 500%，或 Ctrl + 滚轮缩放）"
+                        >
+                            {Math.round(zoom * 100)}%
+                        </button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => applyZoom(Math.min(MAX_ZOOM, Math.round((zoom + 0.25) * 100) / 100))}
+                            disabled={zoom >= MAX_ZOOM}
+                            className="h-6 w-6 p-0"
+                            aria-label="放大画布"
+                            title="放大画布（最大 500%）"
+                        >
+                            <ZoomIn className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+
                     <Button
                         type="button"
                         variant={showGrid ? "secondary" : "ghost"}
@@ -160,7 +289,7 @@ export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpe
                         title="开启或关闭网格交叉点吸附（20px 交叉点）"
                     >
                         <Magnet className="h-3.5 w-3.5" />
-                        <span>{snapToGrid ? "吸附: 开" : "吸附: 关"}</span>
+                        <span>{snapToGrid ? "网格吸附: 开" : "网格吸附: 关"}</span>
                     </Button>
                     <Button
                         type="button"
@@ -185,83 +314,185 @@ export function FigureSpecEditor({ value, onChange, compact = false }: FigureSpe
                         <Trash2 className="h-3.5 w-3.5" />
                         <span className="hidden sm:inline">清空</span>
                     </Button>
+
+                    <div className="h-4 w-px bg-border mx-1" aria-hidden="true" />
+
+                    <Button
+                        type="button"
+                        variant={fullscreenMode ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setIsFullscreen((prev) => !prev)}
+                        className={
+                            fullscreenMode
+                                ? "h-7 px-2.5 text-xs gap-1.5 font-medium bg-slate-900 text-white hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 shadow-sm"
+                                : "h-7 px-2.5 text-xs gap-1.5 font-medium border-emerald-500/50 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 hover:text-emerald-800 dark:text-emerald-300"
+                        }
+                        aria-label={fullscreenMode ? "退出全屏" : "全屏放大"}
+                        title={fullscreenMode ? "退出全屏编辑（Esc）" : "全屏放大编辑"}
+                    >
+                        {fullscreenMode ? (
+                            <Minimize2 className="h-3.5 w-3.5" />
+                        ) : (
+                            <Maximize2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>{fullscreenMode ? "退出全屏" : "全屏放大"}</span>
+                    </Button>
                 </div>
             </div>
 
-            {/* 画布 + 结构化面板 */}
-            <div className={compact ? "space-y-3" : "grid gap-4 lg:grid-cols-12 items-start"}>
-                <div className={compact ? "" : "lg:col-span-6"}>
-                    <FigureCanvas
-                        key={tool}
-                        spec={value}
-                        tool={tool}
-                        segmentStyle={segmentStyle}
-                        showGrid={showGrid}
-                        snapToGrid={snapToGrid}
-                        gridStep={DEFAULT_GRID_STEP}
-                        selection={selection}
-                        onSelect={handleSelect}
-                        onChange={handleSpecChange}
-                        onRequestFocusLabel={(idx) => {
-                            setActiveTab("labels");
-                            setFocusLabelIndex(idx);
-                        }}
-                    />
-                    {/* 画布尺寸微调 */}
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground px-1">
-                        <span>
-                            {value.points.length} 点 · {value.segments.length} 线 ·{" "}
-                            {value.circles.length + value.arcs.length} 圆/弧 · {curvesCount} 曲线 ·{" "}
-                            {value.labels.length} 文本
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                            <span>画布</span>
-                            <Input
-                                type="number"
-                                min={100}
-                                max={800}
-                                value={Math.round(value.width || DEFAULT_FIGURE_WIDTH)}
-                                onChange={(e) =>
-                                    handleSpecChange(
-                                        { ...value, width: Math.max(100, Math.min(800, Number(e.target.value) || DEFAULT_FIGURE_WIDTH)) },
-                                        false
-                                    )
-                                }
-                                aria-label="画布宽度"
-                                className="h-6 w-14 px-1 text-[11px] font-mono text-center"
-                            />
-                            <span>×</span>
-                            <Input
-                                type="number"
-                                min={100}
-                                max={800}
-                                value={Math.round(value.height || DEFAULT_FIGURE_HEIGHT)}
-                                onChange={(e) =>
-                                    handleSpecChange(
-                                        { ...value, height: Math.max(100, Math.min(800, Number(e.target.value) || DEFAULT_FIGURE_HEIGHT)) },
-                                        false
-                                    )
-                                }
-                                aria-label="画布高度"
-                                className="h-6 w-14 px-1 text-[11px] font-mono text-center"
-                            />
+            {/* 交互画布（完整宽度） */}
+            <FigureCanvas
+                key={fullscreenMode ? "fs" : "norm"}
+                spec={value}
+                tool={tool}
+                toolSession={toolSession}
+                segmentStyle={segmentStyle}
+                showGrid={showGrid}
+                snapToGrid={snapToGrid}
+                gridStep={DEFAULT_GRID_STEP}
+                zoom={zoom}
+                panOffset={panOffset}
+                fullscreen={fullscreenMode}
+                fillHeight={fillHeight}
+                onZoomChange={applyZoom}
+                onPanChange={setPanOffset}
+                selection={selection}
+                onSelect={setSelection}
+                onEditElement={setEditingElement}
+                onChange={handleSpecChange}
+            />
+
+            {/* 底部状态与快捷操作栏 */}
+            <div
+                className={`flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-1 shrink-0 ${
+                    compact ? "pt-0" : ""
+                }`}
+            >
+                <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                        {value.points.length} 点 · {value.segments.length} 线 ·{" "}
+                        {value.circles.length + value.arcs.length} 圆/弧 · {curvesCount} 曲线 ·{" "}
+                        {value.labels.length} 文本
+                    </span>
+                    {selection && (
+                        <div className="inline-flex items-center gap-1 rounded-md border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">
+                            <span className="font-medium">
+                                已选中：{formatSelectionSummary(value, selection)}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setEditingElement(selection)}
+                                className="inline-flex items-center gap-0.5 ml-1 underline hover:opacity-80"
+                            >
+                                <Pencil className="h-2.5 w-2.5" />
+                                修改参数
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    handleSpecChange(removeSelectionFromSpec(value, selection), true);
+                                    setSelection(null);
+                                }}
+                                className="ml-1 text-destructive hover:opacity-80"
+                                title="删除选中元素（Delete）"
+                                aria-label="删除选中元素"
+                            >
+                                <Trash2 className="h-3 w-3" />
+                            </button>
                         </div>
-                    </div>
+                    )}
                 </div>
 
-                <div className={compact ? "" : "lg:col-span-6"}>
-                    <FigureElementsPanel
-                        spec={value}
-                        activeTab={activeTab}
-                        onTabChange={setActiveTab}
-                        selection={selection}
-                        onSelect={handleSelect}
-                        onChange={handleSpecChange}
-                        focusLabelIndex={focusLabelIndex}
-                        onFocusedLabel={() => setFocusLabelIndex(null)}
+                <div className="flex items-center gap-1.5">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleFitToContent}
+                        className="h-6 px-1.5 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
+                        title="紧贴图形自动调整画布尺寸并居中视图"
+                    >
+                        <Scan className="h-3 w-3" />
+                        <span>适应图形</span>
+                    </Button>
+                    <span>画布</span>
+                    <Input
+                        type="number"
+                        min={100}
+                        max={4000}
+                        value={Math.round(value.width || DEFAULT_FIGURE_WIDTH)}
+                        onChange={(e) =>
+                            handleSpecChange(
+                                {
+                                    ...value,
+                                    width: Math.max(
+                                        100,
+                                        Math.min(4000, Number(e.target.value) || DEFAULT_FIGURE_WIDTH)
+                                    ),
+                                },
+                                false
+                            )
+                        }
+                        aria-label="画布宽度"
+                        className="h-6 w-14 px-1 text-[11px] font-mono text-center"
+                    />
+                    <span>×</span>
+                    <Input
+                        type="number"
+                        min={100}
+                        max={4000}
+                        value={Math.round(value.height || DEFAULT_FIGURE_HEIGHT)}
+                        onChange={(e) =>
+                            handleSpecChange(
+                                {
+                                    ...value,
+                                    height: Math.max(
+                                        100,
+                                        Math.min(4000, Number(e.target.value) || DEFAULT_FIGURE_HEIGHT)
+                                    ),
+                                },
+                                false
+                            )
+                        }
+                        aria-label="画布高度"
+                        className="h-6 w-14 px-1 text-[11px] font-mono text-center"
                     />
                 </div>
             </div>
         </div>
+    );
+
+    return (
+        <>
+            {!isFullscreen && renderWorkspace(false)}
+
+            {/* 全屏放大工作区：基于 Radix Dialog Portal 确保在任意弹窗/页面内均能铺满视口并保持焦点正常 */}
+            <DialogPrimitive.Root open={isFullscreen} onOpenChange={setIsFullscreen}>
+                <DialogPrimitive.Portal>
+                    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-background/95 backdrop-blur-xs" />
+                    <DialogPrimitive.Content
+                        onPointerDownOutside={(e) => e.preventDefault()}
+                        className="fixed inset-0 z-50 w-screen h-screen bg-background p-3 sm:p-4 flex flex-col outline-none"
+                    >
+                        <DialogPrimitive.Title className="sr-only">
+                            平面图全屏编辑器
+                        </DialogPrimitive.Title>
+                        <DialogPrimitive.Description className="sr-only">
+                            全屏放大查看并编辑几何图形，支持双击元素修改参数与自动标角。
+                        </DialogPrimitive.Description>
+                        {isFullscreen && renderWorkspace(true)}
+                    </DialogPrimitive.Content>
+                </DialogPrimitive.Portal>
+            </DialogPrimitive.Root>
+
+            {/* 双击画布图元弹出的参数编辑弹窗（挂载在全屏工作区之后，确保层级始终在最上层） */}
+            <FigureElementEditorDialog
+                target={editingElement}
+                spec={value}
+                onClose={() => setEditingElement(null)}
+                onChange={handleSpecChange}
+                onDeleted={() => setSelection(null)}
+            />
+        </>
     );
 }

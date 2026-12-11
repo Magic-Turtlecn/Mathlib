@@ -63,6 +63,7 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
      * 将 \`hasFigure\` 设为 \`true\`，\`figureSvg\` 填 \`null\`，并在 \`figureSpec\` 中输出结构化的点、线、圆/弧与文本标注，**不要手写扁平的 \`<svg>\` 或 \`<path>\`**！系统前端会自动渲染并允许用户可视化拖拽微调后序列化入库。
      * 画布建议坐标系：\`width: 320, height: 240\`（左上角为 \`(0, 0)\`，向右为 x 正方向，向下为 y 正方向，图形主体留出约 25~35px 边距）。
      * \`figureSpec\` 字段规范：
+       - \`axes\`: （可选）平面直角坐标系 \`{ "originX": 160, "originY": 120, "step": 20, "xMin": -6, "xMax": 6, "yMin": -4, "yMax": 4 }\`（需要坐标系时直接声明即可，无需手工画刻度线段）。
        - \`points\`: 点数组 \`{ "id": "A", "x": 160, "y": 40 }\`（可选 \`showDot: true\` 绘制实心黑点，\`label: ""\` 可隐藏点名；点名默认自动外侧避让，无需手工算偏移）。
        - \`segments\`: 线段数组 \`{ "from": "A", "to": "B", "style": "solid" }\`，\`style\` 取 \`"solid"\`（实线）或 \`"dashed"\`（虚线/辅助线），可选 \`"arrow": true\`（坐标轴/射线箭头）。
        - \`circles\`: 圆数组 \`{ "center": "O", "r": 65, "style": "solid" }\`（也支持 \`"through": "A"\` 自动算半径）。

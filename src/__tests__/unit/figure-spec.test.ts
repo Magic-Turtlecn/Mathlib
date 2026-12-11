@@ -12,6 +12,7 @@ import {
     rotatePointToTargetAngle,
     serializeFigureSpecToSvg,
 } from '@/lib/figure-spec';
+import type { FigureSpec } from '@/lib/figure-spec';
 import { sanitizeFigureSvg } from '@/lib/figure-svg';
 import { UNIVERSAL_AGENT_SYSTEM_PROMPT } from '@/lib/agent-prompt-template';
 

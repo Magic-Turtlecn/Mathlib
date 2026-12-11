@@ -52,6 +52,7 @@ export default function TagsPage() {
     // 新建标签表单
     const newTagSubject: SubjectKey = "math";
     const [newTagGrade, setNewTagGrade] = useState<string>(""); // 年级ID
+    const [newTagSection, setNewTagSection] = useState<string>(""); // 可选章节ID
     const [gradeOptions, setGradeOptions] = useState<Array<{ id: string; name: string }>>([]);
     const [newTagName, setNewTagName] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -167,6 +168,7 @@ export default function TagsPage() {
                     .map(t => ({ id: t.id, name: t.name }));
                 setGradeOptions(grades);
                 setNewTagGrade(""); // 重置选择
+                setNewTagSection("");
             } catch (error) {
                 frontendLogger.error('[Tags]', 'Failed to fetch grades', { error });
                 setGradeOptions([]);
@@ -175,19 +177,48 @@ export default function TagsPage() {
         fetchGrades();
     }, [newTagSubject]);
 
+    // 可选章节/小节列表（随所选年级联动）
+    const sectionOptions = useMemo(() => {
+        if (!newTagGrade || newTagGrade === "none" || !tagsBySubject.math) return [];
+        const gradeNode = tagsBySubject.math.find((g) => g.id === newTagGrade);
+        if (!gradeNode) return [];
+        const opts: Array<{ id: string; name: string }> = [];
+        for (const ch of gradeNode.children.filter((c) => c.isSystem)) {
+            opts.push({ id: ch.id, name: ch.name });
+            for (const sec of ch.children.filter((s) => s.isSystem && s.children.some((k) => k.isSystem))) {
+                opts.push({ id: sec.id, name: `　${sec.name}` });
+            }
+        }
+        return opts;
+    }, [newTagGrade, tagsBySubject.math]);
+
     // 添加自定义标签
     const handleAddCustomTag = async () => {
-        if (!newTagName.trim()) {
+        const trimmed = newTagName.trim();
+        if (!trimmed) {
             toast.warning(t.tags?.custom?.enterName || "Please enter tag name");
             return;
         }
 
+        // 若与教材现有标准标签同名，提示用户无需重复创建为自定义标签
+        if (flattenedStandardTags.some((std) => std.name === trimmed)) {
+            toast.warning(`「${trimmed}」已是教材现有标准标签，使用题目标签搜索即可直接关联，无需重复建为自定义标签`);
+            return;
+        }
+
+        const resolvedParentId =
+            newTagSection && newTagSection !== "none"
+                ? newTagSection
+                : newTagGrade && newTagGrade !== "none"
+                ? newTagGrade
+                : undefined;
+
         setSubmitting(true);
         try {
             await apiClient.post('/api/tags', {
-                name: newTagName.trim(),
+                name: trimmed,
                 subject: newTagSubject,
-                parentId: (newTagGrade && newTagGrade !== 'none') ? newTagGrade : undefined,
+                parentId: resolvedParentId,
             });
             setNewTagName("");
             // 刷新
@@ -405,8 +436,14 @@ export default function TagsPage() {
                     <CardHeader><CardTitle>{t.tags?.custom?.addTitle || "Add Custom Tag"}</CardTitle></CardHeader>
                     <CardContent>
                         <div className="flex gap-3 flex-wrap">
-                            <Select value={newTagGrade} onValueChange={setNewTagGrade}>
-                                <SelectTrigger className="w-[160px]">
+                            <Select
+                                value={newTagGrade}
+                                onValueChange={(val) => {
+                                    setNewTagGrade(val);
+                                    setNewTagSection("");
+                                }}
+                            >
+                                <SelectTrigger className="w-[150px]">
                                     <SelectValue placeholder={t.tags?.custom?.selectGrade || "Select Grade"} />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -416,6 +453,20 @@ export default function TagsPage() {
                                     ))}
                                 </SelectContent>
                             </Select>
+
+                            {sectionOptions.length > 0 && (
+                                <Select value={newTagSection} onValueChange={setNewTagSection}>
+                                    <SelectTrigger className="w-[200px]">
+                                        <SelectValue placeholder="挂载到教材章节（可选）" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="none">直接挂在当前年级下</SelectItem>
+                                        {sectionOptions.map((sec) => (
+                                            <SelectItem key={sec.id} value={sec.id}>{sec.name}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            )}
 
                             <Input
                                 placeholder={t.tags?.custom?.placeholder || "Enter tag name..."}

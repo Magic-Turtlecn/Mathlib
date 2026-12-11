@@ -6,7 +6,7 @@ import { authOptions } from "@/lib/auth";
 import { calculateGrade } from "@/lib/grade-calculator";
 import { unauthorized, internalError, validationError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
-import { findParentTagIdForGrade } from "@/lib/tag-recognition";
+import { resolveOrCreateKnowledgeTag } from "@/lib/tag-recognition";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { generateUniqueShortId } from "@/lib/short-id";
@@ -142,37 +142,16 @@ export async function POST(req: Request) {
             const subjectKey = inferSubjectFromName(subject?.name ?? subjectName ?? null) || 'other';
             logger.debug({ subjectId, subjectName: subject?.name ?? subjectName, subjectKey }, 'Subject inferred');
 
-            // 处理每个标签
+            // 处理每个标签（优先复用教材现有标准标签，避免与教材重名却变成自定义标签）
             for (const tagName of tagNames) {
                 try {
-                    let tag = await tx.knowledgeTag.findFirst({
-                        where: {
-                            name: tagName,
-                            OR: [
-                                { isSystem: true },
-                                { userId: user.id },
-                            ],
-                        },
-                    });
-
-                    if (!tag) {
-                        const parentId = await findParentTagIdForGrade(finalGradeSemester, subjectKey, tx);
-                        logger.debug({ tagName, parentId, subjectKey }, 'Creating new custom tag');
-
-                        tag = await tx.knowledgeTag.create({
-                            data: {
-                                name: tagName,
-                                subject: subjectKey,
-                                isSystem: false,
-                                userId: user.id,
-                                parentId: parentId,
-                            },
-                        });
-                        logger.debug({ tagId: tag.id, tagName }, 'Custom tag created');
-                    } else {
-                        logger.debug({ tagId: tag.id, tagName, isSystem: tag.isSystem }, 'Existing tag found');
-                    }
-
+                    const tag = await resolveOrCreateKnowledgeTag(
+                        tagName,
+                        user.id,
+                        subjectKey,
+                        finalGradeSemester,
+                        tx
+                    );
                     tagConnections.push({ id: tag.id });
                 } catch (tagError) {
                     logger.error({ tagName, error: tagError }, 'Error processing tag');

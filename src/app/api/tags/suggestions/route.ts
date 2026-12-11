@@ -64,55 +64,95 @@ export async function GET(req: Request) {
         // But the query for 'children' relies on the relation.
         // Let's filter in memory.
 
+        // 构建节点映射用于回溯学段与所属章节
         const tagMap = new Map<string, typeof allTags[0]>();
         allTags.forEach(t => tagMap.set(t.id, t));
 
-        let suggestions = allTags.filter(t => t.children.length === 0);
+        // 学段过滤：叶子节点与非叶子节点均可参与检索（搜索时允许匹配教材章节或知识点名）
+        let candidates = allTags.filter((tag) => {
+            if (!query && tag.children.length > 0) return false;
+            if (!stage || !tag.isSystem) return true;
 
-        // Filter by stage if provided
-        if (stage) {
             const allowedGradePatterns: Record<string, string[]> = {
                 'primary': ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级'],
                 'junior_high': ['七年级', '八年级', '九年级'],
                 'senior_high': ['高一', '高二', '高三'],
             };
-
             const filters = allowedGradePatterns[stage];
-            if (filters) {
-                suggestions = suggestions.filter(tag => {
-                    // Always show user custom tags (non-system tags) regardless of stage filter
-                    // unless we want to enforce structure on them too? Usually custom tags have flattened structure or no parent
-                    if (!tag.isSystem) {
-                        return true;
-                    }
+            if (!filters) return true;
 
-                    let current = tag;
-                    // Traverse up to find root
-                    while (current.parentId && tagMap.get(current.parentId)) {
-                        current = tagMap.get(current.parentId)!;
-                    }
-                    // Current is now the root (or top-most loaded ancestor)
-                    const isMatch = filters.some(f => current.name.includes(f));
-                    return isMatch;
-                });
+            let current = tag;
+            while (current.parentId && tagMap.get(current.parentId)) {
+                current = tagMap.get(current.parentId)!;
+            }
+            return filters.some(f => current.name.includes(f));
+        });
+
+        // 按搜索词过滤（对非叶子教材节点，仅在名称精准或明确包含搜索词时保留，优先叶子知识点）
+        if (query) {
+            candidates = candidates.filter((tag) => {
+                const lower = tag.name.toLowerCase();
+                if (!lower.includes(query)) return false;
+                if (tag.children.length > 0 && !tag.isSystem) return false;
+                return true;
+            });
+        }
+
+        // 同名去重：系统教材标签（isSystem=true）和叶子节点优先
+        const deduped = new Map<string, typeof allTags[0]>();
+        for (const tag of candidates) {
+            const prev = deduped.get(tag.name);
+            if (!prev) {
+                deduped.set(tag.name, tag);
+                continue;
+            }
+            if (!prev.isSystem && tag.isSystem) {
+                deduped.set(tag.name, tag);
+            } else if (prev.isSystem === tag.isSystem && prev.children.length > 0 && tag.children.length === 0) {
+                deduped.set(tag.name, tag);
             }
         }
 
-        // Filter by query
+        const uniqueList = Array.from(deduped.values());
+
         if (query) {
-            suggestions = suggestions.filter((tag) =>
-                tag.name.toLowerCase().includes(query)
-            );
+            uniqueList.sort((a, b) => {
+                const aLower = a.name.toLowerCase();
+                const bLower = b.name.toLowerCase();
+                const aExact = aLower === query ? 0 : 1;
+                const bExact = bLower === query ? 0 : 1;
+                if (aExact !== bExact) return aExact - bExact;
+
+                const aSystem = a.isSystem ? 0 : 1;
+                const bSystem = b.isSystem ? 0 : 1;
+                if (aSystem !== bSystem) return aSystem - bSystem;
+
+                const aLeaf = a.children.length === 0 ? 0 : 1;
+                const bLeaf = b.children.length === 0 ? 0 : 1;
+                if (aLeaf !== bLeaf) return aLeaf - bLeaf;
+
+                const aPrefix = aLower.startsWith(query) ? 0 : 1;
+                const bPrefix = bLower.startsWith(query) ? 0 : 1;
+                if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+
+                return a.name.length - b.name.length;
+            });
         }
 
-        // Secondary sorting by name match position (optional) or just name
-        const finalSuggestions = suggestions
-            .slice(0, 30)
-            .map(s => s.name);
+        const finalTags = uniqueList.slice(0, 30);
+        const items = finalTags.map((tag) => {
+            const parent = tag.parentId ? tagMap.get(tag.parentId) : null;
+            return {
+                name: tag.name,
+                isSystem: tag.isSystem,
+                groupName: parent?.name ?? null,
+            };
+        });
 
         return NextResponse.json({
-            suggestions: finalSuggestions,
-            total: suggestions.length,
+            suggestions: items.map((s) => s.name),
+            items,
+            total: uniqueList.length,
         });
     } catch (error) {
         logger.error({ error }, 'Error getting tag suggestions');

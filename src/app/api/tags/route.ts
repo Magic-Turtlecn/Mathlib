@@ -141,15 +141,34 @@ export async function POST(request: NextRequest) {
         const body = await request.json();
         const { name, subject, parentId } = body;
 
-        if (!name || !subject) {
+        const trimmedName = typeof name === 'string' ? name.trim() : '';
+        if (!trimmedName || !subject) {
             return NextResponse.json({ error: 'Name and subject are required' }, { status: 400 });
         }
 
-        // 检查是否已存在 (在同一父节点下)
-        // 注意：Prisma对于可选字段的查询需要特殊处理。如果是null，必须显式指定。
+        // 若教材标准标签库中已存在同名标签，拒绝重复创建为自定义标签
+        const existingSystem = await prisma.knowledgeTag.findFirst({
+            where: {
+                name: trimmedName,
+                subject,
+                isSystem: true,
+            },
+        });
+        if (existingSystem) {
+            return NextResponse.json(
+                {
+                    error: '该标签已存在于教材标准标签库中',
+                    code: 'SYSTEM_TAG_EXISTS',
+                    tag: existingSystem,
+                },
+                { status: 409 }
+            );
+        }
+
+        // 检查用户是否已在当前分组下创建过同名自定义标签
         const existing = await prisma.knowledgeTag.findFirst({
             where: {
-                name: name.trim(),
+                name: trimmedName,
                 subject,
                 userId: session.user.id,
                 parentId: parentId || null,
@@ -163,7 +182,7 @@ export async function POST(request: NextRequest) {
         // 创建自定义标签
         const tag = await prisma.knowledgeTag.create({
             data: {
-                name: name.trim(),
+                name: trimmedName,
                 subject,
                 parentId: parentId || null,
                 isSystem: false,

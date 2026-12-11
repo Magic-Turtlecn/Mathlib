@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
 import { frontendLogger } from "@/lib/frontend-logger";
-import { TagSuggestionsResponse } from "@/types/api";
 
 interface TagInputProps {
     value: string[];
@@ -20,17 +19,53 @@ interface TagInputProps {
     gradeStage?: string; // 新增：用于过滤标签建议的学段 (primary, junior_high, senior_high)
 }
 
+interface SuggestionItem {
+    name: string;
+    isSystem?: boolean;
+    groupName?: string | null;
+}
+
+interface TagSuggestionsPayload {
+    suggestions: string[];
+    items?: SuggestionItem[];
+}
+
 export function TagInput({ value = [], onChange, placeholder = "Enter tags...", className = "", enterHint, addButtonLabel = "添加", subject, gradeStage }: TagInputProps) {
     const [input, setInput] = useState("");
-    const [suggestions, setSuggestions] = useState<string[]>([]);
+    const [suggestionItems, setSuggestionItems] = useState<SuggestionItem[]>([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
     // 默认不高亮第一条建议，确保用户直接按回车时优先创建自己输入的自定义标签
     const [selectedIndex, setSelectedIndex] = useState(-1);
     const inputRef = useRef<HTMLInputElement>(null);
     const suggestionsRef = useRef<HTMLDivElement>(null);
 
+    const suggestions = suggestionItems.map((item) => item.name);
     const trimmedInput = input.trim();
-    const canCreateCustom = Boolean(trimmedInput) && !value.includes(trimmedInput) && !suggestions.includes(trimmedInput);
+    const exactMatchItem = suggestionItems.find((item) => item.name === trimmedInput);
+    const canCreateCustom = Boolean(trimmedInput) && !value.includes(trimmedInput) && !exactMatchItem;
+
+    const loadTagSuggestions = async (queryText: string, openOnEmpty: boolean) => {
+        try {
+            const params = new URLSearchParams({ q: queryText });
+            if (subject) {
+                params.append('subject', subject);
+            }
+            if (gradeStage) {
+                params.append('stage', gradeStage);
+            }
+            const data = await apiClient.get<TagSuggestionsPayload>(`/api/tags/suggestions?${params.toString()}`);
+            const rawItems: SuggestionItem[] = Array.isArray(data.items) && data.items.length > 0
+                ? data.items
+                : (data.suggestions || []).map((name) => ({ name }));
+
+            const filtered = rawItems.filter((item) => !value.includes(item.name));
+            setSuggestionItems(filtered.slice(0, 20));
+            setShowSuggestions(filtered.length > 0 || (Boolean(queryText.trim()) && openOnEmpty));
+            setSelectedIndex(-1);
+        } catch (error) {
+            frontendLogger.error('[TagInput]', 'Failed to fetch suggestions', { error });
+        }
+    };
 
     // 获取标签建议
     useEffect(() => {
@@ -40,7 +75,7 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
         let cancelled = false;
         const loadSuggestions = async () => {
             try {
-                // 从服务器获取标签建议（现在从数据库查询）
+                // 从服务器获取标签建议（包含教材标准标签和用户的自定义标签）
                 const params = new URLSearchParams({ q: input });
                 if (subject) {
                     params.append('subject', subject);
@@ -48,16 +83,18 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
                 if (gradeStage) {
                     params.append('stage', gradeStage);
                 }
-                const data = await apiClient.get<TagSuggestionsResponse>(`/api/tags/suggestions?${params.toString()}`);
+                const data = await apiClient.get<TagSuggestionsPayload>(`/api/tags/suggestions?${params.toString()}`);
                 if (cancelled) return;
-                const serverSuggestions = data.suggestions || [];
+                const rawItems: SuggestionItem[] = Array.isArray(data.items) && data.items.length > 0
+                    ? data.items
+                    : (data.suggestions || []).map((name) => ({ name }));
 
                 // 过滤已选中的标签
-                const filtered = serverSuggestions.filter(
-                    (tag) => !value.includes(tag)
+                const filtered = rawItems.filter(
+                    (item) => !value.includes(item.name)
                 );
 
-                setSuggestions(filtered.slice(0, 20));
+                setSuggestionItems(filtered.slice(0, 20));
                 setShowSuggestions(filtered.length > 0 || Boolean(query));
                 setSelectedIndex(-1);
             } catch (error) {
@@ -79,7 +116,7 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
         if (normalized && !value.includes(normalized)) {
             onChange([...value, normalized]);
             setInput("");
-            setSuggestions([]);
+            setSuggestionItems([]);
             setShowSuggestions(false);
             setSelectedIndex(-1);
         }
@@ -156,15 +193,17 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
                             setInput(e.target.value);
                             // 清空输入时同时收起建议
                             if (!e.target.value.trim()) {
-                                setSuggestions([]);
+                                setSuggestionItems([]);
                                 setShowSuggestions(false);
                                 setSelectedIndex(-1);
                             }
                         }}
                         onKeyDown={handleKeyDown}
                         onFocus={() => {
-                            if (suggestions.length > 0 || trimmedInput) {
+                            if (suggestionItems.length > 0 || trimmedInput) {
                                 setShowSuggestions(true);
+                            } else if (subject) {
+                                void loadTagSuggestions("", false);
                             }
                         }}
                         placeholder={value.length === 0 ? placeholder : ""}
@@ -186,7 +225,7 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
             </div>
 
             {/* 建议与自定义创建列表 */}
-            {showSuggestions && (suggestions.length > 0 || canCreateCustom) && (
+            {showSuggestions && (suggestionItems.length > 0 || canCreateCustom) && (
                 <div
                     ref={suggestionsRef}
                     className="absolute z-50 w-full mt-1 bg-popover border rounded-md shadow-md max-h-56 overflow-y-auto"
@@ -200,15 +239,27 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
                             <span>{enterHint ? `${enterHint} "${trimmedInput}"` : `添加自定义标签 "${trimmedInput}"`}</span>
                         </div>
                     )}
-                    {suggestions.map((suggestion, index) => (
+                    {suggestionItems.map((item, index) => (
                         <div
-                            key={suggestion}
-                            className={`px-3 py-2 cursor-pointer text-sm hover:bg-accent ${index === selectedIndex ? "bg-accent" : ""
-                                }`}
-                            onClick={() => addTag(suggestion)}
+                            key={item.name}
+                            className={`px-3 py-2 cursor-pointer text-sm hover:bg-accent flex items-center justify-between gap-2 ${
+                                index === selectedIndex ? "bg-accent" : ""
+                            }`}
+                            onClick={() => addTag(item.name)}
                             onMouseEnter={() => setSelectedIndex(index)}
                         >
-                            {suggestion}
+                            <span className="truncate">{item.name}</span>
+                            {item.isSystem !== undefined && (
+                                <span
+                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                        item.isSystem
+                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                            : "bg-muted text-muted-foreground"
+                                    }`}
+                                >
+                                    {item.isSystem ? "教材" : "自定义"}
+                                </span>
+                            )}
                         </div>
                     ))}
                 </div>
@@ -217,7 +268,11 @@ export function TagInput({ value = [], onChange, placeholder = "Enter tags...", 
             {/* 提示文本 */}
             {trimmedInput && !showSuggestions && (
                 <div className="text-xs text-muted-foreground mt-1">
-                    {enterHint ? `${enterHint} "${trimmedInput}"` : `Press Enter to create "${trimmedInput}"`}
+                    {exactMatchItem?.isSystem
+                        ? `匹配教材现有标签 "${trimmedInput}"，按回车或点击添加即可关联`
+                        : enterHint
+                        ? `${enterHint} "${trimmedInput}"`
+                        : `Press Enter to create "${trimmedInput}"`}
                 </div>
             )}
         </div>

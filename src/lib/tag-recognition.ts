@@ -84,3 +84,60 @@ export async function findParentTagIdForGrade(gradeSemester: string | null | und
 
     return null;
 }
+
+/**
+ * 解析或创建知识点标签：
+ * 优先复用教材标准标签（isSystem=true，优先当前学科，再跨学科匹配），
+ * 其次复用当前用户的同名自定义标签，仅当均不存在时才新建自定义标签。
+ */
+export async function resolveOrCreateKnowledgeTag(
+    rawTagName: string,
+    userId: string,
+    subjectKey: string,
+    gradeSemester: string | null | undefined,
+    client: Prisma.TransactionClient = prisma
+) {
+    const tagName = rawTagName.trim();
+
+    // 1. 优先精确匹配当前学科的教材标准标签
+    const subjectSystemTag = await client.knowledgeTag.findFirst({
+        where: {
+            name: tagName,
+            subject: subjectKey,
+            isSystem: true,
+        },
+    });
+    if (subjectSystemTag) return subjectSystemTag;
+
+    // 2. 兜底匹配任意学科的教材标准标签（避免与教材标签重名却变成自定义标签）
+    const anySystemTag = await client.knowledgeTag.findFirst({
+        where: {
+            name: tagName,
+            isSystem: true,
+        },
+    });
+    if (anySystemTag) return anySystemTag;
+
+    // 3. 复用用户已有的同名自定义标签（优先当前学科）
+    const existingCustomTag = await client.knowledgeTag.findFirst({
+        where: {
+            name: tagName,
+            userId,
+            isSystem: false,
+        },
+        orderBy: { createdAt: 'asc' },
+    });
+    if (existingCustomTag) return existingCustomTag;
+
+    // 4. 仅当教材与个人标签库均不存在时，才创建新的自定义标签
+    const parentId = await findParentTagIdForGrade(gradeSemester, subjectKey, client);
+    return client.knowledgeTag.create({
+        data: {
+            name: tagName,
+            subject: subjectKey,
+            isSystem: false,
+            userId,
+            parentId,
+        },
+    });
+}

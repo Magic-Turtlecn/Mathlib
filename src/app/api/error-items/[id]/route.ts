@@ -5,7 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
 import { unauthorized, forbidden, notFound, badRequest, internalError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
-import { findParentTagIdForGrade } from "@/lib/tag-recognition";
+import { resolveOrCreateKnowledgeTag } from "@/lib/tag-recognition";
 import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { sanitizeSvgAnimation } from "@/lib/svg-animation";
@@ -180,35 +180,12 @@ export async function PUT(
                     ? 'english'
                     : 'other';
 
+            const contextGrade = gradeSemester !== undefined ? gradeSemester : errorItem.gradeSemester;
             const tagConnections: { id: string }[] = [];
-            for (const tagName of tagNames) {
-                let tag = await prisma.knowledgeTag.findFirst({
-                    where: {
-                        name: tagName,
-                        OR: [
-                            { isSystem: true },
-                            { userId: user.id },
-                        ],
-                    },
-                });
-
-                if (!tag) {
-                    // Determine grade context for the new tag
-                    // Use the incoming gradeSemester (priority) or the existing one on the item
-                    const contextGrade = gradeSemester !== undefined ? gradeSemester : errorItem.gradeSemester;
-
-                    const parentId = await findParentTagIdForGrade(contextGrade, subjectKey);
-
-                    tag = await prisma.knowledgeTag.create({
-                        data: {
-                            name: tagName,
-                            subject: subjectKey,
-                            isSystem: false,
-                            userId: user.id,
-                            parentId: parentId, // Link to Grade node
-                        },
-                    });
-                }
+            for (const rawTagName of tagNames) {
+                const trimmed = typeof rawTagName === 'string' ? rawTagName.trim() : '';
+                if (!trimmed) continue;
+                const tag = await resolveOrCreateKnowledgeTag(trimmed, user.id, subjectKey, contextGrade);
                 tagConnections.push({ id: tag.id });
             }
 

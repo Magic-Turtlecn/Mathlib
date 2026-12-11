@@ -108,6 +108,28 @@ describe('TagInput 自定义标签交互', () => {
 
         expect(onChange).toHaveBeenCalledWith(['已有标签', '一诊模拟']);
     });
+
+    it('输入名称精确匹配教材已有标签时，展示教材标记且不提示创建自定义标签', async () => {
+        mocks.get.mockResolvedValue({
+            suggestions: ['全等三角形的性质'],
+            items: [{ name: '全等三角形的性质', isSystem: true, groupName: '4.2 图形的全等与全等三角形' }],
+        });
+
+        await act(async () => {
+            root.render(<TagInput value={[]} onChange={vi.fn()} subject="math" addButtonLabel="添加" />);
+        });
+
+        const input = container.querySelector('input') as HTMLInputElement;
+        await act(async () => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            setter?.call(input, '全等三角形的性质');
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await act(async () => {});
+
+        expect(container.textContent).toContain('教材');
+        expect(container.textContent).not.toContain('添加自定义标签');
+    });
 });
 
 describe('TextInputZone 录入时附加自定义标签', () => {

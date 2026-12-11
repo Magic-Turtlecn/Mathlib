@@ -209,6 +209,36 @@ function loadMainApp() {
     win.loadURL(baseUrl);
 }
 
+function attachContextMenu(targetWin) {
+    if (!targetWin || targetWin.isDestroyed()) return;
+    targetWin.webContents.on('context-menu', (_event, params) => {
+        if (!targetWin || targetWin.isDestroyed()) return;
+        if (params.isEditable) {
+            const hasClipboardText = clipboard.readText().length > 0;
+            const menu = Menu.buildFromTemplate([
+                { label: '撤销', role: 'undo', enabled: Boolean(params.editFlags?.canUndo) },
+                { label: '重做', role: 'redo', enabled: Boolean(params.editFlags?.canRedo) },
+                { type: 'separator' },
+                { label: '剪切', role: 'cut', enabled: Boolean(params.editFlags?.canCut) },
+                { label: '复制', role: 'copy', enabled: Boolean(params.editFlags?.canCopy) },
+                { label: '粘贴', role: 'paste', enabled: Boolean(params.editFlags?.canPaste || hasClipboardText) },
+                { label: '删除', role: 'delete', enabled: Boolean(params.editFlags?.canDelete) },
+                { type: 'separator' },
+                { label: '全选', role: 'selectAll', enabled: Boolean(params.editFlags?.canSelectAll) },
+            ]);
+            menu.popup({ window: targetWin });
+            return;
+        }
+        if (params.selectionText && params.selectionText.trim().length > 0) {
+            const menu = Menu.buildFromTemplate([
+                { label: '复制', role: 'copy', enabled: Boolean(params.editFlags?.canCopy) },
+                { label: '全选', role: 'selectAll', enabled: Boolean(params.editFlags?.canSelectAll) },
+            ]);
+            menu.popup({ window: targetWin });
+        }
+    });
+}
+
 function createWindow() {
     startupHistoryCleared = false;
     win = new BrowserWindow({
@@ -227,6 +257,7 @@ function createWindow() {
             backgroundThrottling: false,
         },
     });
+    attachContextMenu(win);
     win.once('ready-to-show', () => win.show());
     win.on('closed', () => { win = null; });
     // 站内链接留在窗口内，其他链接交给系统浏览器
@@ -712,6 +743,7 @@ function showUpdaterWindow() {
             sandbox: true,
         },
     });
+    attachContextMenu(updateWin);
     updateWin.once('ready-to-show', () => {
         if (updateWin && !updateWin.isDestroyed()) {
             resizeUpdaterWindowForPhase(updaterState.phase);

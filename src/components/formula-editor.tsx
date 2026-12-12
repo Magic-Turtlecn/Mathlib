@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Calculator, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,23 @@ interface FormulaItem {
     latex: string;
     svgText: string;
     title?: string;
+    wrapLatex?: (selected: string) => string;
+    wrapSvgText?: (selected: string) => string;
+}
+
+export interface FormulaInsertOptions {
+    /** 当编辑区有选中文本时，优先用该模板包裹选中内容 */
+    wrapSelected?: (selected: string) => string;
+}
+
+function wrapBaseLatex(raw: string): string {
+    const s = raw.trim();
+    return /^[a-zA-Z0-9.\\]+$/.test(s) ? s : `{${s}}`;
+}
+
+function wrapSvgSqrt(raw: string): string {
+    const s = raw.trim();
+    return s.length <= 2 && /^[a-zA-Z0-9]+$/.test(s) ? `√${s}` : `√(${s})`;
 }
 
 interface FormulaCategory {
@@ -25,18 +42,88 @@ const FORMULA_CATEGORIES: FormulaCategory[] = [
         id: "structure",
         name: "公式结构",
         items: [
-            { label: "a/b 分式", latex: "\\frac{a}{b}", svgText: "½", title: "分数" },
-            { label: "√x 根号", latex: "\\sqrt{x}", svgText: "√", title: "平方根" },
-            { label: "ⁿ√x", latex: "\\sqrt[n]{x}", svgText: "∛", title: "n 次根式" },
-            { label: "x² 平方", latex: "x^{2}", svgText: "²", title: "上标/平方" },
-            { label: "x³ 立方", latex: "x^{3}", svgText: "³", title: "立方" },
-            { label: "xⁿ", latex: "x^{n}", svgText: "ⁿ", title: "n 次方" },
-            { label: "x₁ 下标", latex: "x_{1}", svgText: "₁", title: "下标 1" },
-            { label: "x₂ 下标", latex: "x_{2}", svgText: "₂", title: "下标 2" },
+            {
+                label: "a/b 分式",
+                latex: "\\frac{a}{b}",
+                svgText: "½",
+                title: "分数（选中文本后点击可将其作为分子）",
+                wrapLatex: (s) => `\\frac{${s.trim()}}{b}`,
+                wrapSvgText: (s) => `${s.trim()}/b`,
+            },
+            {
+                label: "√x 根号",
+                latex: "\\sqrt{x}",
+                svgText: "√",
+                title: "平方根（选中数字或表达式后点击可自动包裹）",
+                wrapLatex: (s) => `\\sqrt{${s.trim()}}`,
+                wrapSvgText: wrapSvgSqrt,
+            },
+            {
+                label: "ⁿ√x",
+                latex: "\\sqrt[n]{x}",
+                svgText: "∛",
+                title: "n 次根式（选中内容后点击可自动包裹）",
+                wrapLatex: (s) => `\\sqrt[n]{${s.trim()}}`,
+                wrapSvgText: (s) => `ⁿ√(${s.trim()})`,
+            },
+            {
+                label: "x² 平方",
+                latex: "x^{2}",
+                svgText: "²",
+                title: "上标/平方",
+                wrapLatex: (s) => `${wrapBaseLatex(s)}^{2}`,
+                wrapSvgText: (s) => `${s.trim()}²`,
+            },
+            {
+                label: "x³ 立方",
+                latex: "x^{3}",
+                svgText: "³",
+                title: "立方",
+                wrapLatex: (s) => `${wrapBaseLatex(s)}^{3}`,
+                wrapSvgText: (s) => `${s.trim()}³`,
+            },
+            {
+                label: "xⁿ",
+                latex: "x^{n}",
+                svgText: "ⁿ",
+                title: "n 次方",
+                wrapLatex: (s) => `${wrapBaseLatex(s)}^{n}`,
+                wrapSvgText: (s) => `${s.trim()}ⁿ`,
+            },
+            {
+                label: "x₁ 下标",
+                latex: "x_{1}",
+                svgText: "₁",
+                title: "下标 1",
+                wrapLatex: (s) => `${wrapBaseLatex(s)}_{1}`,
+                wrapSvgText: (s) => `${s.trim()}₁`,
+            },
+            {
+                label: "x₂ 下标",
+                latex: "x_{2}",
+                svgText: "₂",
+                title: "下标 2",
+                wrapLatex: (s) => `${wrapBaseLatex(s)}_{2}`,
+                wrapSvgText: (s) => `${s.trim()}₂`,
+            },
             { label: "{ 方程组", latex: "\\begin{cases} x + y = 5 \\\\ x - y = 1 \\end{cases}", svgText: "{", title: "联立方程组" },
             { label: "对齐推导", latex: "\\begin{aligned} & x = 1 \\\\ & y = 2 \\end{aligned}", svgText: "=", title: "多行对齐" },
-            { label: "|x| 绝对值", latex: "|x|", svgText: "|x|", title: "绝对值" },
-            { label: "( )", latex: "\\left( \\right)", svgText: "()", title: "自适应括号" },
+            {
+                label: "|x| 绝对值",
+                latex: "|x|",
+                svgText: "|x|",
+                title: "绝对值（选中内容后点击可自动包裹）",
+                wrapLatex: (s) => `|${s.trim()}|`,
+                wrapSvgText: (s) => `|${s.trim()}|`,
+            },
+            {
+                label: "( )",
+                latex: "\\left( \\right)",
+                svgText: "()",
+                title: "自适应括号（选中内容后点击可自动包裹）",
+                wrapLatex: (s) => `\\left( ${s.trim()} \\right)`,
+                wrapSvgText: (s) => `(${s.trim()})`,
+            },
         ],
     },
     {
@@ -51,7 +138,14 @@ const FORMULA_CATEGORIES: FormulaCategory[] = [
             { label: "≅ 全等", latex: "\\cong ", svgText: "≅", title: "全等" },
             { label: "∽ 相似", latex: "\\sim ", svgText: "∽", title: "相似" },
             { label: "⊙ 圆", latex: "\\odot ", svgText: "⊙", title: "圆" },
-            { label: "⌒ 弧", latex: "\\overset{\\frown}{AB}", svgText: "⌒", title: "圆弧" },
+            {
+                label: "⌒ 弧",
+                latex: "\\overset{\\frown}{AB}",
+                svgText: "⌒",
+                title: "圆弧",
+                wrapLatex: (s) => `\\overset{\\frown}{${s.trim()}}`,
+                wrapSvgText: (s) => `⌒${s.trim()}`,
+            },
             { label: "▱ 平行四边形", latex: "\\square ", svgText: "▱", title: "平行四边形" },
             { label: "′ 撇", latex: "'", svgText: "′", title: "角分/对称点" },
             { label: "∵ 因为", latex: "\\because ", svgText: "∵", title: "因为" },
@@ -100,7 +194,7 @@ interface FormulaEditorProps {
     /** latex：向 Markdown/KaTeX 文本框插入 LaTeX；svg-text：向图结构 SVG 文本标注插入 Unicode 符号 */
     mode: "latex" | "svg-text";
     /** 插入片段回调 */
-    onInsert: (snippet: string) => void;
+    onInsert: (snippet: string, options?: FormulaInsertOptions) => void;
     /** 初始展开状态 */
     defaultOpen?: boolean;
     /** 触发按钮自定义文案 */
@@ -124,6 +218,7 @@ export function FormulaEditor({
         mode === "latex" ? "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}" : "\\sqrt{3}"
     );
     const [blockMode, setBlockMode] = useState(false);
+    const formulaInputRef = useRef<HTMLInputElement | null>(null);
 
     const currentCategory =
         FORMULA_CATEGORIES.find((cat) => cat.id === activeCat) ?? FORMULA_CATEGORIES[0];
@@ -193,12 +288,49 @@ export function FormulaEditor({
                                 variant="outline"
                                 size="sm"
                                 title={item.title || item.latex}
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => {
+                                    const builderEl = formulaInputRef.current;
+                                    if (
+                                        builderEl &&
+                                        typeof document !== "undefined" &&
+                                        document.activeElement === builderEl
+                                    ) {
+                                        const start = builderEl.selectionStart ?? formulaInput.length;
+                                        const end = builderEl.selectionEnd ?? formulaInput.length;
+                                        const selected = formulaInput.slice(start, end);
+                                        const wrapFn = item.wrapLatex;
+                                        const snippet =
+                                            start < end && selected.trim() && wrapFn
+                                                ? wrapFn(selected)
+                                                : item.latex;
+                                        const nextVal =
+                                            formulaInput.slice(0, start) +
+                                            snippet +
+                                            formulaInput.slice(end);
+                                        const nextPos = start + snippet.length;
+                                        setFormulaInput(nextVal);
+                                        requestAnimationFrame(() => {
+                                            builderEl.focus();
+                                            builderEl.setSelectionRange(nextPos, nextPos);
+                                        });
+                                        return;
+                                    }
+
                                     if (mode === "svg-text") {
-                                        onInsert(item.svgText);
+                                        onInsert(
+                                            item.svgText,
+                                            item.wrapSvgText
+                                                ? { wrapSelected: item.wrapSvgText }
+                                                : undefined
+                                        );
                                     } else {
-                                        // 插入公式编辑器输入框或直接插入文本
-                                        onInsert(item.latex);
+                                        onInsert(
+                                            item.latex,
+                                            item.wrapLatex
+                                                ? { wrapSelected: item.wrapLatex }
+                                                : undefined
+                                        );
                                     }
                                 }}
                                 className="h-7 px-2 text-xs font-mono bg-background"
@@ -232,6 +364,7 @@ export function FormulaEditor({
 
                         <div className="flex flex-wrap items-center gap-1.5">
                             <Input
+                                ref={formulaInputRef}
                                 value={formulaInput}
                                 onChange={(e) => setFormulaInput(e.target.value)}
                                 placeholder={

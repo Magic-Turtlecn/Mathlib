@@ -75,4 +75,55 @@ describe('MarkdownEditor 集成公式编辑器', () => {
         const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
         expect(textarea.value).toBe('已知 $\\frac{a}{b}$');
     });
+
+    it('选中数字或公式内数字后点击根号按钮，使用 \\sqrt{...} 包裹选中数字', async () => {
+        function Harness() {
+            const [val, setVal] = useState('求 3 和 $x + 5$ 的值');
+            return <MarkdownEditor value={val} onChange={setVal} />;
+        }
+
+        await act(async () => {
+            root.render(
+                <LanguageProvider>
+                    <Harness />
+                </LanguageProvider>
+            );
+        });
+
+        const toggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('公式编辑器')
+        );
+        await act(async () => {
+            toggleBtn?.click();
+        });
+
+        const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+        const sqrtBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('√x 根号')
+        );
+        expect(sqrtBtn).toBeTruthy();
+
+        // 1. 在普通文本中选中 "3" 后点击根号 -> 包裹为 $\sqrt{3}$
+        await act(async () => {
+            textarea.focus();
+            textarea.setSelectionRange(2, 3);
+            textarea.dispatchEvent(new Event('select', { bubbles: true }));
+        });
+        await act(async () => {
+            sqrtBtn?.click();
+        });
+        expect(textarea.value).toBe('求 $\\sqrt{3}$ 和 $x + 5$ 的值');
+
+        // 2. 在已有的 $...$ 内选中 "5" 后点击根号 -> 包裹为 \sqrt{5}（不重复套 $）
+        const pos5 = textarea.value.indexOf('5');
+        await act(async () => {
+            textarea.focus();
+            textarea.setSelectionRange(pos5, pos5 + 1);
+            textarea.dispatchEvent(new Event('select', { bubbles: true }));
+        });
+        await act(async () => {
+            sqrtBtn?.click();
+        });
+        expect(textarea.value).toBe('求 $\\sqrt{3}$ 和 $x + \\sqrt{5}$ 的值');
+    });
 });

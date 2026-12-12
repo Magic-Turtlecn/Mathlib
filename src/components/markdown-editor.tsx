@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import { Code2, Eye } from "lucide-react";
-import { FormulaEditor } from "@/components/formula-editor";
+import { FormulaEditor, type FormulaInsertOptions } from "@/components/formula-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { Textarea } from "@/components/ui/textarea";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -42,7 +42,7 @@ export function MarkdownEditor({ value, onChange, className, ...textareaProps }:
         };
     };
 
-    const handleInsertFormula = (snippet: string) => {
+    const handleInsertFormula = (snippet: string, options?: FormulaInsertOptions) => {
         const el = textareaRef.current;
         const isFocused = typeof document !== "undefined" && el && document.activeElement === el;
         const start = isFocused && typeof el.selectionStart === "number"
@@ -56,9 +56,23 @@ export function MarkdownEditor({ value, onChange, className, ...textareaProps }:
             ? lastSelectionRef.current.end
             : value.length;
 
-        const alreadyWrapped = snippet.startsWith("$");
-        const insideMath = isCursorInsideMath(value, start);
-        const inserted = alreadyWrapped || insideMath ? snippet : `$${snippet.trim()}$`;
+        const selected = start < end ? value.slice(start, end) : "";
+        let inserted: string;
+
+        if (selected.trim() && options?.wrapSelected) {
+            const inlineMathMatch = selected.trim().match(/^\$([^$]+)\$$/);
+            if (inlineMathMatch) {
+                inserted = `$${options.wrapSelected(inlineMathMatch[1])}$`;
+            } else {
+                const insideMath = isCursorInsideMath(value, start);
+                const rawWrapped = options.wrapSelected(selected);
+                inserted = insideMath ? rawWrapped : `$${rawWrapped}$`;
+            }
+        } else {
+            const alreadyWrapped = snippet.startsWith("$");
+            const insideMath = isCursorInsideMath(value, start);
+            inserted = alreadyWrapped || insideMath ? snippet : `$${snippet.trim()}$`;
+        }
 
         const nextValue = value.slice(0, start) + inserted + value.slice(end);
         const nextCursor = start + inserted.length;
@@ -114,8 +128,10 @@ export function MarkdownEditor({ value, onChange, className, ...textareaProps }:
                             onChange(e.target.value);
                         }}
                         onClick={recordSelection}
+                        onMouseUp={recordSelection}
                         onKeyUp={recordSelection}
                         onSelect={recordSelection}
+                        onBlur={recordSelection}
                         className={className}
                         {...textareaProps}
                     />

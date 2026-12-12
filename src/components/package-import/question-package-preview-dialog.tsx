@@ -28,9 +28,11 @@ import { toast } from "@/lib/feedback";
 import {
     createEmptyFigureSpec,
     parseSvgToFigureSpec,
+    scaleFigureSpec,
     serializeFigureSpecToSvg,
     type FigureSpec,
 } from "@/lib/figure-spec";
+import { getSvgDisplayInfo } from "@/lib/figure-svg";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import {
     Eye,
@@ -309,7 +311,25 @@ export function QuestionPackagePreviewDialog({
 
                                     {/* SVG 矢量图形 */}
                                     {draft.figureSvg && (
-                                        <QuestionFigure svg={draft.figureSvg} />
+                                        <QuestionFigure
+                                            svg={draft.figureSvg}
+                                            onScaleSvg={(nextSvg) => {
+                                                const prevInfo = getSvgDisplayInfo(draft.figureSvg);
+                                                const nextInfo = getSvgDisplayInfo(nextSvg);
+                                                const ratio =
+                                                    prevInfo && nextInfo && prevInfo.width > 0
+                                                        ? nextInfo.width / prevInfo.width
+                                                        : 1;
+                                                updateDraft({
+                                                    figureSvg: nextSvg,
+                                                    figureSpec:
+                                                        draft.figureSpec && Math.abs(ratio - 1) > 0.01
+                                                            ? scaleFigureSpec(draft.figureSpec, ratio)
+                                                            : draft.figureSpec,
+                                                    hasFigure: Boolean(nextSvg),
+                                                });
+                                            }}
+                                        />
                                     )}
 
                                     {/* 选项 */}

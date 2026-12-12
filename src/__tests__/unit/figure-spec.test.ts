@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     computeAngleAnnotationFromSegments,
     computeAutoPointLabelOffset,
+    computeAxesPrimitives,
     computePointAtLengthAndAngle,
     computeSegmentLengthAndAngle,
     createEmptyFigureSpec,
@@ -10,6 +11,7 @@ import {
     parseFigureSpec,
     parseSvgToFigureSpec,
     rotatePointToTargetAngle,
+    scaleFigureSpec,
     serializeFigureSpecToSvg,
 } from '@/lib/figure-spec';
 import type { FigureSpec } from '@/lib/figure-spec';
@@ -416,5 +418,125 @@ describe('figure-spec', () => {
         expect(tight.width).toBeGreaterThanOrEqual(240);
         expect(tight.width).toBeLessThan(340);
         expect(tight.points[0].x).toBeLessThan(80);
+    });
+
+    it('坐标轴刻度线只向 x 轴上方与 y 轴右方延伸，不穿过坐标轴', () => {
+        const prim = computeAxesPrimitives(
+            {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -4,
+                xMax: 4,
+                yMin: -3,
+                yMax: 3,
+                showTicks: true,
+                showTickLabels: true,
+            },
+            320,
+            240
+        );
+        const xTicks = prim.ticks.filter((t) => t.x1 === t.x2);
+        const yTicks = prim.ticks.filter((t) => t.y1 === t.y2);
+        expect(xTicks.length).toBeGreaterThan(0);
+        expect(yTicks.length).toBeGreaterThan(0);
+        for (const t of xTicks) {
+            expect(t.y1).toBeLessThan(120);
+            expect(t.y2).toBe(120);
+        }
+        for (const t of yTicks) {
+            expect(t.x1).toBe(160);
+            expect(t.x2).toBeGreaterThan(160);
+        }
+    });
+
+    it('支持圆/弧线宽序列化往返，以及 scaleFigureSpec 整体按比例缩放图形', () => {
+        const spec = parseFigureSpec({
+            width: 240,
+            height: 180,
+            axes: {
+                originX: 120,
+                originY: 90,
+                step: 20,
+                xMin: -3,
+                xMax: 3,
+                yMin: -2,
+                yMax: 2,
+            },
+            points: [
+                { id: 'O', x: 120, y: 90 },
+                { id: 'A', x: 180, y: 90 },
+            ],
+            segments: [{ from: 'O', to: 'A', style: 'solid', strokeWidth: 3.5 }],
+            circles: [{ center: 'O', r: 40, style: 'solid', strokeWidth: 3 }],
+            arcs: [{ center: 'O', r: 20, startAngle: 0, endAngle: 90, strokeWidth: 2.5 }],
+            labels: [{ text: 'R', x: 150, y: 80, fontSize: 14 }],
+        })!;
+
+        const svg = serializeFigureSpecToSvg(spec)!;
+        expect(svg).toContain('stroke-width="3"');
+        expect(svg).toContain('stroke-width="2.5"');
+        const roundTripped = parseSvgToFigureSpec(svg)!;
+        expect(roundTripped.segments[0].strokeWidth).toBe(3.5);
+        expect(roundTripped.circles[0].strokeWidth).toBe(3);
+        expect(roundTripped.arcs[0].strokeWidth).toBe(2.5);
+
+        const scaled = scaleFigureSpec(spec, 1.5);
+        expect(scaled.width).toBe(360);
+        expect(scaled.height).toBe(270);
+        expect(scaled.points[1]).toEqual({ id: 'A', x: 270, y: 135 });
+        expect(scaled.circles[0].r).toBe(60);
+        expect(scaled.axes?.step).toBe(30);
+        expect(scaled.labels[0].fontSize).toBe(21);
+    });
+
+    it('支持曲线与方程标注的 groupId 随 SVG 序列化与反解保留', () => {
+        const spec = parseFigureSpec({
+            width: 320,
+            height: 240,
+            curves: [
+                {
+                    points: [
+                        { x: 60, y: 180 },
+                        { x: 160, y: 60 },
+                        { x: 260, y: 180 },
+                    ],
+                    mode: 'quadratic',
+                    style: 'solid',
+                    groupId: 'eq-p1',
+                    formula: 'y = x^2',
+                },
+            ],
+            labels: [{ text: 'y = x²', x: 250, y: 170, groupId: 'eq-p1' }],
+        })!;
+
+        const svg = serializeFigureSpecToSvg(spec)!;
+        expect(svg).toContain('data-curve-group="eq-p1"');
+        expect(svg).toContain('data-curve-formula="y = x^2"');
+        const roundTripped = parseSvgToFigureSpec(svg)!;
+        expect(roundTripped.curves?.[0].groupId).toBe('eq-p1');
+        expect(roundTripped.curves?.[0].formula).toBe('y = x^2');
+        expect(roundTripped.labels[0].groupId).toBe('eq-p1');
+    });
+
+    it('支持点的圆点大小 dotRadius 序列化与 SVG 往返反解', () => {
+        const spec = parseFigureSpec({
+            width: 320,
+            height: 240,
+            points: [
+                { id: 'A', x: 100, y: 120, showDot: true, dotRadius: 1.5 },
+                { id: 'B', x: 200, y: 120, showDot: true, dotRadius: 4.5 },
+            ],
+        })!;
+        expect(spec.points[0].dotRadius).toBe(1.5);
+        expect(spec.points[1].dotRadius).toBe(4.5);
+
+        const svg = serializeFigureSpecToSvg(spec)!;
+        expect(svg).toContain('r="1.5"');
+        expect(svg).toContain('r="4.5"');
+
+        const roundTripped = parseSvgToFigureSpec(svg)!;
+        expect(roundTripped.points[0].dotRadius).toBe(1.5);
+        expect(roundTripped.points[1].dotRadius).toBe(4.5);
     });
 });

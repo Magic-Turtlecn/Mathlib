@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { figureSvgToDataUri, MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from '@/lib/figure-svg';
+import {
+    figureSvgToDataUri,
+    getSvgDisplayInfo,
+    MAX_FIGURE_SVG_LENGTH,
+    sanitizeFigureSvg,
+    scaleFigureSvg,
+} from '@/lib/figure-svg';
 import { parseFigure } from '@/lib/ai/schema';
 
 const triangle = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><polygon points="10,190 190,190 100,10" fill="none" stroke="#000"/><text x="5" y="198">A</text></svg>';
@@ -58,6 +64,26 @@ describe('sanitizeFigureSvg', () => {
         const uri = figureSvgToDataUri(triangle);
         expect(uri.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
         expect(decodeURIComponent(uri.split(',').slice(1).join(','))).toBe(triangle);
+    });
+
+    it('支持获取 SVG 展示尺寸并按比例缩放 SVG（保留 viewBox）', () => {
+        const info1 = getSvgDisplayInfo(triangle);
+        expect(info1).toEqual({
+            baseWidth: 200,
+            baseHeight: 200,
+            width: 200,
+            height: 200,
+            scale: 1,
+        });
+
+        const scaled = scaleFigureSvg(triangle, 1.5)!;
+        expect(scaled).toContain('viewBox="0 0 200 200"');
+        expect(scaled).toContain('width="300"');
+        expect(scaled).toContain('height="300"');
+        expect(getSvgDisplayInfo(scaled)?.scale).toBe(1.5);
+
+        const reset = scaleFigureSvg(scaled, 1)!;
+        expect(getSvgDisplayInfo(reset)?.scale).toBe(1);
     });
 });
 

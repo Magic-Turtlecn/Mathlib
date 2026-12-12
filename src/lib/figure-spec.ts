@@ -17,6 +17,8 @@ export interface FigurePoint {
     label?: string;
     /** 是否绘制黑色实心点圆点 */
     showDot?: boolean;
+    /** 点圆点半径（像素，默认 2.8） */
+    dotRadius?: number;
     /** 手动调整的点标签相对偏移 */
     labelDx?: number;
     labelDy?: number;
@@ -39,6 +41,7 @@ export interface FigureCircle {
     r?: number;
     through?: string;
     style?: 'solid' | 'dashed';
+    strokeWidth?: number;
     fill?: 'none' | 'light';
 }
 
@@ -52,6 +55,7 @@ export interface FigureArc {
     startAngle: number;
     endAngle: number;
     style?: 'solid' | 'dashed';
+    strokeWidth?: number;
     /** 是否绘制为直角方形标记 ┐（边长为 r） */
     rightAngle?: boolean;
 }
@@ -98,6 +102,10 @@ export interface FigureCurve {
     style?: 'solid' | 'dashed';
     strokeWidth?: number;
     arrow?: boolean;
+    /** 关联同一函数图像与其方程标注的分组标识 */
+    groupId?: string;
+    /** 若由解析式或拟合生成，保存函数表达式以便坐标系参数变化时自动重绘 */
+    formula?: string;
 }
 
 export interface FigureLabel {
@@ -106,6 +114,8 @@ export interface FigureLabel {
     y: number;
     fontSize?: number;
     anchor?: 'start' | 'middle' | 'end';
+    /** 关联所属曲线的分组标识（删除对应曲线时同步清理） */
+    groupId?: string;
 }
 
 export interface FigureSpec {
@@ -664,6 +674,10 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
             } else if (typeof p.dot === 'boolean') {
                 point.showDot = p.dot;
             }
+            const dotRadius = toFiniteNumber(p.dotRadius ?? p.radius ?? p.r);
+            if (dotRadius !== undefined && dotRadius >= 0.5 && dotRadius <= 10) {
+                point.dotRadius = roundCoord(dotRadius);
+            }
             const labelDx = toFiniteNumber(p.labelDx);
             const labelDy = toFiniteNumber(p.labelDy);
             if (labelDx !== undefined && labelDy !== undefined) {
@@ -718,6 +732,10 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
             const circle: FigureCircle = {
                 style: normalizeStyle(c.style ?? c.type, c.dashed),
             };
+            const strokeWidth = toFiniteNumber(c.strokeWidth);
+            if (strokeWidth !== undefined && strokeWidth > 0 && strokeWidth <= 10) {
+                circle.strokeWidth = roundCoord(strokeWidth);
+            }
             if (center) circle.center = center;
             if (cx !== undefined && cy !== undefined) {
                 circle.cx = roundCoord(cx);
@@ -751,6 +769,10 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
                 endAngle: roundCoord(endAngle),
                 style: normalizeStyle(a.style ?? a.type, a.dashed),
             };
+            const strokeWidth = toFiniteNumber(a.strokeWidth);
+            if (strokeWidth !== undefined && strokeWidth > 0 && strokeWidth <= 10) {
+                arc.strokeWidth = roundCoord(strokeWidth);
+            }
             if (a.rightAngle === true) arc.rightAngle = true;
             if (center) arc.center = center;
             if (cx !== undefined && cy !== undefined) {
@@ -797,6 +819,12 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
                 curve.strokeWidth = roundCoord(strokeWidth);
             }
             if (cv.arrow === true) curve.arrow = true;
+            if (typeof cv.groupId === 'string' && cv.groupId.trim()) {
+                curve.groupId = cv.groupId.trim();
+            }
+            if (typeof cv.formula === 'string' && cv.formula.trim()) {
+                curve.formula = cv.formula.trim();
+            }
             curves.push(curve);
         }
     }
@@ -823,6 +851,9 @@ export function parseFigureSpec(raw: unknown): FigureSpec | null {
                 label.fontSize = roundCoord(fontSize);
             }
             if (anchor) label.anchor = anchor;
+            if (typeof l.groupId === 'string' && l.groupId.trim()) {
+                label.groupId = l.groupId.trim();
+            }
             labels.push(label);
         }
     }
@@ -993,7 +1024,8 @@ export function computeAxesPrimitives(
         const px = roundCoord(ox + kx * step);
         if (px <= xLeft + 4 || px >= xRight - 10) continue;
         if (showTicks) {
-            ticks.push({ x1: px, y1: roundCoord(oy - 3), x2: px, y2: roundCoord(oy + 3) });
+            // x 轴刻度线从坐标轴向上延伸（不穿过 x 轴）
+            ticks.push({ x1: px, y1: roundCoord(oy - 4), x2: px, y2: roundCoord(oy) });
         }
         if (showTickLabels) {
             tickLabels.push({
@@ -1010,7 +1042,8 @@ export function computeAxesPrimitives(
         const py = roundCoord(oy - ky * step);
         if (py <= yTop + 10 || py >= yBottom - 4) continue;
         if (showTicks) {
-            ticks.push({ x1: roundCoord(ox - 3), y1: py, x2: roundCoord(ox + 3), y2: py });
+            // y 轴刻度线从坐标轴向右延伸（不穿过 y 轴）
+            ticks.push({ x1: roundCoord(ox), y1: py, x2: roundCoord(ox + 4), y2: py });
         }
         if (showTickLabels) {
             tickLabels.push({
@@ -1388,6 +1421,71 @@ export function normalizeFigureSpecBounds(
 }
 
 /**
+ * 对整个 FigureSpec 按比例整体缩放（用于调整图像相对于题干的大小）。
+ */
+export function scaleFigureSpec(spec: FigureSpec, rawFactor: number): FigureSpec {
+    if (!Number.isFinite(rawFactor) || rawFactor <= 0) return spec;
+    const factor = Math.max(0.25, Math.min(4, rawFactor));
+    if (Math.abs(factor - 1) < 1e-4) return spec;
+
+    const baseWidth = clampSize(spec.width, DEFAULT_FIGURE_WIDTH);
+    const baseHeight = clampSize(spec.height, DEFAULT_FIGURE_HEIGHT);
+    const nextWidth = Math.max(100, Math.min(4000, Math.round(baseWidth * factor)));
+    const nextHeight = Math.max(100, Math.min(4000, Math.round(baseHeight * factor)));
+    const scaleVal = (val: number) => roundCoord(val * factor);
+
+    return {
+        ...spec,
+        width: nextWidth,
+        height: nextHeight,
+        axes: spec.axes
+            ? {
+                  ...spec.axes,
+                  originX: scaleVal(spec.axes.originX),
+                  originY: scaleVal(spec.axes.originY),
+                  step: Math.max(8, Math.min(120, roundCoord((spec.axes.step ?? 20) * factor))),
+              }
+            : spec.axes,
+        points: spec.points.map((pt) => ({
+            ...pt,
+            x: scaleVal(pt.x),
+            y: scaleVal(pt.y),
+            ...(typeof pt.labelDx === 'number' ? { labelDx: scaleVal(pt.labelDx) } : {}),
+            ...(typeof pt.labelDy === 'number' ? { labelDy: scaleVal(pt.labelDy) } : {}),
+        })),
+        circles: spec.circles.map((c) => ({
+            ...c,
+            ...(typeof c.cx === 'number' ? { cx: scaleVal(c.cx) } : {}),
+            ...(typeof c.cy === 'number' ? { cy: scaleVal(c.cy) } : {}),
+            ...(typeof c.r === 'number' ? { r: Math.max(2, scaleVal(c.r)) } : {}),
+        })),
+        arcs: spec.arcs.map((a) => ({
+            ...a,
+            ...(typeof a.cx === 'number' ? { cx: scaleVal(a.cx) } : {}),
+            ...(typeof a.cy === 'number' ? { cy: scaleVal(a.cy) } : {}),
+            ...(typeof a.r === 'number'
+                ? { r: a.rightAngle ? Math.max(6, Math.min(24, scaleVal(a.r))) : Math.max(4, scaleVal(a.r)) }
+                : {}),
+        })),
+        curves: spec.curves?.map((cv) => ({
+            ...cv,
+            points: cv.points.map((p) => ({
+                x: scaleVal(p.x),
+                y: scaleVal(p.y),
+            })),
+        })),
+        labels: spec.labels.map((lbl) => ({
+            ...lbl,
+            x: scaleVal(lbl.x),
+            y: scaleVal(lbl.y),
+            ...(typeof lbl.fontSize === 'number'
+                ? { fontSize: Math.max(10, Math.min(36, Math.round(lbl.fontSize * factor))) }
+                : {}),
+        })),
+    };
+}
+
+/**
  * 将结构化 FigureSpec 序列化为干净、标准、可直接存入数据库的 SVG 字符串。
  * 如果没有任何可见几何元素或净化不通过，返回 null。
  */
@@ -1447,9 +1545,10 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         const r = resolveCircleRadius(c, center, pointMap);
         if (!r) continue;
         const dash = c.style === 'dashed' ? ' stroke-dasharray="5,4"' : '';
+        const sw = c.strokeWidth && c.strokeWidth > 0 ? roundCoord(c.strokeWidth) : 2;
         const fill = c.fill === 'light' ? ' fill="#000000" fill-opacity="0.06"' : ' fill="none"';
         elements.push(
-            `<circle cx="${roundCoord(center.x)}" cy="${roundCoord(center.y)}" r="${roundCoord(r)}"${fill} stroke="#000000" stroke-width="2"${dash}/>`
+            `<circle cx="${roundCoord(center.x)}" cy="${roundCoord(center.y)}" r="${roundCoord(r)}"${fill} stroke="#000000" stroke-width="${sw}"${dash}/>`
         );
     }
 
@@ -1462,16 +1561,18 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         if (a.rightAngle) {
             const d = buildRightAnglePathD(center.x, center.y, r, a.startAngle, a.endAngle);
             if (!d) continue;
+            const sw = a.strokeWidth && a.strokeWidth > 0 ? roundCoord(a.strokeWidth) : 1.6;
             elements.push(
-                `<path d="${d}" data-right-angle="1" fill="none" stroke="#000000" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>`
+                `<path d="${d}" data-right-angle="1" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="square" stroke-linejoin="miter"/>`
             );
             continue;
         }
         const d = buildArcPathD(center.x, center.y, r, a.startAngle, a.endAngle);
         if (!d) continue;
         const dash = a.style === 'dashed' ? ' stroke-dasharray="5,4"' : '';
+        const sw = a.strokeWidth && a.strokeWidth > 0 ? roundCoord(a.strokeWidth) : 2;
         elements.push(
-            `<path d="${d}" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round"${dash}/>`
+            `<path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="round"${dash}/>`
         );
     }
 
@@ -1482,9 +1583,11 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         const dash = cv.style === 'dashed' ? ' stroke-dasharray="5,4"' : '';
         const sw = cv.strokeWidth && cv.strokeWidth > 0 ? roundCoord(cv.strokeWidth) : 2;
         const marker = cv.arrow ? ' marker-end="url(#fig-arrow)"' : '';
+        const groupAttr = cv.groupId ? ` data-curve-group="${escapeXml(cv.groupId)}"` : '';
+        const formulaAttr = cv.formula ? ` data-curve-formula="${escapeXml(cv.formula)}"` : '';
         if (cv.arrow) needsArrowMarker = true;
         elements.push(
-            `<path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="round"${dash}${marker}/>`
+            `<path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="round"${dash}${marker}${groupAttr}${formulaAttr}/>`
         );
     }
 
@@ -1505,8 +1608,9 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
     // 4. 点圆点与点标签
     for (const pt of normalized.points) {
         if (pt.showDot) {
+            const dr = pt.dotRadius && pt.dotRadius > 0 ? roundCoord(pt.dotRadius) : 2.8;
             elements.push(
-                `<circle cx="${roundCoord(pt.x)}" cy="${roundCoord(pt.y)}" r="2.8" fill="#000000"/>`
+                `<circle cx="${roundCoord(pt.x)}" cy="${roundCoord(pt.y)}" r="${dr}" fill="#000000"/>`
             );
         }
         const displayLabel = pt.label !== undefined ? pt.label : pt.id;
@@ -1526,8 +1630,9 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         if (!text) continue;
         const fontSize = lbl.fontSize && lbl.fontSize > 0 ? roundCoord(lbl.fontSize) : 14;
         const anchor = lbl.anchor || 'middle';
+        const groupAttr = lbl.groupId ? ` data-curve-group="${escapeXml(lbl.groupId)}"` : '';
         elements.push(
-            `<text x="${roundCoord(lbl.x)}" y="${roundCoord(lbl.y)}" font-family="sans-serif" font-size="${fontSize}" text-anchor="${anchor}" fill="#000000">${escapeXml(text)}</text>`
+            `<text x="${roundCoord(lbl.x)}" y="${roundCoord(lbl.y)}" font-family="sans-serif" font-size="${fontSize}" text-anchor="${anchor}" fill="#000000"${groupAttr}>${escapeXml(text)}</text>`
         );
     }
 
@@ -1608,6 +1713,11 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
     let minY = 0;
     let width = DEFAULT_FIGURE_WIDTH;
     let height = DEFAULT_FIGURE_HEIGHT;
+    let displayScale = 1;
+
+    const svgTagMatch = svg.match(/<svg([^>]*)>/i);
+    const attrW = svgTagMatch ? toFiniteNumber(getAttr(svgTagMatch[1], 'width')) : undefined;
+    const attrH = svgTagMatch ? toFiniteNumber(getAttr(svgTagMatch[1], 'height')) : undefined;
 
     const vbMatch = svg.match(/viewBox\s*=\s*["']([^"']+)["']/i);
     if (vbMatch) {
@@ -1617,17 +1727,17 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
             minY = nums[1];
             width = clampSize(nums[2], DEFAULT_FIGURE_WIDTH);
             height = clampSize(nums[3], DEFAULT_FIGURE_HEIGHT);
-        }
-    } else {
-        const svgTagMatch = svg.match(/<svg([^>]*)>/i);
-        if (svgTagMatch) {
-            const w = toFiniteNumber(getAttr(svgTagMatch[1], 'width'));
-            const h = toFiniteNumber(getAttr(svgTagMatch[1], 'height'));
-            if (w && h) {
-                width = clampSize(w, DEFAULT_FIGURE_WIDTH);
-                height = clampSize(h, DEFAULT_FIGURE_HEIGHT);
+            if (attrW && attrH && attrW > 0 && attrH > 0) {
+                const ratioW = attrW / width;
+                const ratioH = attrH / height;
+                if (Math.abs(ratioW - 1) > 0.05 && Math.abs(ratioW - ratioH) < 0.15) {
+                    displayScale = ratioW;
+                }
             }
         }
+    } else if (attrW && attrH) {
+        width = clampSize(attrW, DEFAULT_FIGURE_WIDTH);
+        height = clampSize(attrH, DEFAULT_FIGURE_HEIGHT);
     }
 
     const normX = (x: number) => roundCoord(x - minX);
@@ -1642,20 +1752,39 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
 
     const POINT_SNAP_DIST = 3.5;
 
-    const findOrAddPoint = (rawX: number, rawY: number, showDot?: boolean): string => {
+    const findOrAddPoint = (
+        rawX: number,
+        rawY: number,
+        showDot?: boolean,
+        dotRadius?: number
+    ): string => {
         const x = normX(rawX);
         const y = normY(rawY);
         for (const existing of points) {
             if (Math.hypot(existing.x - x, existing.y - y) <= POINT_SNAP_DIST) {
                 if (showDot) existing.showDot = true;
+                if (dotRadius !== undefined && Math.abs(dotRadius - 2.8) > 0.05) {
+                    existing.dotRadius = roundCoord(dotRadius);
+                }
                 return existing.id;
             }
         }
         const id = getNextPointId(points);
         const pt: FigurePoint = { id, x, y, label: '' };
         if (showDot) pt.showDot = true;
+        if (dotRadius !== undefined && Math.abs(dotRadius - 2.8) > 0.05) {
+            pt.dotRadius = roundCoord(dotRadius);
+        }
         points.push(pt);
         return id;
+    };
+
+    const parseStrokeWidth = (attrs: string, defaultVal: number = 2): number | undefined => {
+        const sw = toFiniteNumber(getAttr(attrs, 'stroke-width'));
+        if (sw !== undefined && sw > 0 && sw <= 10 && Math.abs(sw - defaultVal) > 0.05) {
+            return roundCoord(sw);
+        }
+        return undefined;
     };
 
     const addSegmentByCoords = (
@@ -1664,7 +1793,8 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         x2: number,
         y2: number,
         style: 'solid' | 'dashed',
-        arrow?: boolean
+        arrow?: boolean,
+        strokeWidth?: number
     ) => {
         if (Math.hypot(x2 - x1, y2 - y1) < 1) return;
         const from = findOrAddPoint(x1, y1);
@@ -1678,6 +1808,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         if (!exists) {
             const seg: FigureSegment = { from, to, style };
             if (arrow) seg.arrow = true;
+            if (strokeWidth !== undefined) seg.strokeWidth = strokeWidth;
             segments.push(seg);
         }
     };
@@ -1710,7 +1841,8 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         if (x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined) continue;
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
         const arrow = Boolean(getAttr(attrs, 'marker-end'));
-        addSegmentByCoords(x1, y1, x2, y2, style, arrow);
+        const strokeWidth = parseStrokeWidth(attrs, 2);
+        addSegmentByCoords(x1, y1, x2, y2, style, arrow, strokeWidth);
     }
 
     // 2. <polygon> / <polyline>
@@ -1722,11 +1854,12 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const nums = parseNumberList(ptsAttr);
         if (nums.length < 4) continue;
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
+        const strokeWidth = parseStrokeWidth(attrs, 2);
         for (let i = 0; i + 3 < nums.length; i += 2) {
-            addSegmentByCoords(nums[i], nums[i + 1], nums[i + 2], nums[i + 3], style);
+            addSegmentByCoords(nums[i], nums[i + 1], nums[i + 2], nums[i + 3], style, false, strokeWidth);
         }
         if (tag === 'polygon' && nums.length >= 6) {
-            addSegmentByCoords(nums[nums.length - 2], nums[nums.length - 1], nums[0], nums[1], style);
+            addSegmentByCoords(nums[nums.length - 2], nums[nums.length - 1], nums[0], nums[1], style, false, strokeWidth);
         }
     }
 
@@ -1739,10 +1872,11 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const h = toFiniteNumber(getAttr(attrs, 'height'));
         if (!w || !h || w <= 0 || h <= 0) continue;
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
-        addSegmentByCoords(x, y, x + w, y, style);
-        addSegmentByCoords(x + w, y, x + w, y + h, style);
-        addSegmentByCoords(x + w, y + h, x, y + h, style);
-        addSegmentByCoords(x, y + h, x, y, style);
+        const strokeWidth = parseStrokeWidth(attrs, 2);
+        addSegmentByCoords(x, y, x + w, y, style, false, strokeWidth);
+        addSegmentByCoords(x + w, y, x + w, y + h, style, false, strokeWidth);
+        addSegmentByCoords(x + w, y + h, x, y + h, style, false, strokeWidth);
+        addSegmentByCoords(x, y + h, x, y, style, false, strokeWidth);
     }
 
     // 4. <circle>
@@ -1755,16 +1889,18 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const fill = getAttr(attrs, 'fill');
         const stroke = getAttr(attrs, 'stroke');
         // 小实心圆点识别为顶点圆点
-        if (r <= 4.5 && fill && fill !== 'none' && (!stroke || stroke === 'none')) {
-            findOrAddPoint(cx, cy, true);
+        if (r <= 6 && fill && fill !== 'none' && (!stroke || stroke === 'none')) {
+            findOrAddPoint(cx, cy, true, r);
             continue;
         }
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
+        const strokeWidth = parseStrokeWidth(attrs, 2);
         const centerId = findOrAddPoint(cx, cy);
         circles.push({
             center: centerId,
             r: roundCoord(r),
             style,
+            ...(strokeWidth !== undefined ? { strokeWidth } : {}),
             ...(fill && fill !== 'none' ? { fill: 'light' as const } : {}),
         });
     }
@@ -1775,6 +1911,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const d = getAttr(attrs, 'd');
         if (!d) continue;
         if (getAttr(attrs, 'data-right-angle') === '1') {
+            const strokeWidth = parseStrokeWidth(attrs, 1.6);
             const nums = parseNumberList(d);
             if (nums.length >= 6) {
                 const [x1, y1, cxCorner, cyCorner, x2, y2] = nums;
@@ -1793,6 +1930,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                         startAngle: delta <= 180 ? a1 : a2,
                         endAngle: delta <= 180 ? a2 : a1,
                         style: 'solid',
+                        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
                         rightAngle: true,
                     });
                     continue;
@@ -1801,6 +1939,9 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         }
         const style = getAttr(attrs, 'stroke-dasharray') ? 'dashed' : 'solid';
         const arrow = Boolean(getAttr(attrs, 'marker-end'));
+        const strokeWidth = parseStrokeWidth(attrs, 2);
+        const curveGroup = getAttr(attrs, 'data-curve-group');
+        const curveFormula = getAttr(attrs, 'data-curve-formula');
         const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/g);
         if (!tokens) continue;
 
@@ -1818,7 +1959,10 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                     points: cubicPoints,
                     mode: 'smooth',
                     style,
+                    ...(strokeWidth !== undefined ? { strokeWidth } : {}),
                     ...(arrow ? { arrow: true } : {}),
+                    ...(curveGroup ? { groupId: unescapeXml(curveGroup) } : {}),
+                    ...(curveFormula ? { formula: unescapeXml(curveFormula) } : {}),
                 });
             }
             cubicPoints = [];
@@ -1833,7 +1977,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                     flushCubicCurve();
                 }
                 if (cmd === 'Z' || cmd === 'z') {
-                    addSegmentByCoords(curX, curY, startX, startY, style);
+                    addSegmentByCoords(curX, curY, startX, startY, style, false, strokeWidth);
                     curX = startX;
                     curY = startY;
                     continue;
@@ -1855,20 +1999,20 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                 if (!Number.isFinite(x) || !Number.isFinite(y)) break;
                 const nx = cmd === 'l' ? curX + x : x;
                 const ny = cmd === 'l' ? curY + y : y;
-                addSegmentByCoords(curX, curY, nx, ny, style, arrow);
+                addSegmentByCoords(curX, curY, nx, ny, style, arrow, strokeWidth);
                 curX = nx;
                 curY = ny;
             } else if (cmd === 'H' || cmd === 'h') {
                 const x = nextNum();
                 if (!Number.isFinite(x)) break;
                 const nx = cmd === 'h' ? curX + x : x;
-                addSegmentByCoords(curX, curY, nx, curY, style, arrow);
+                addSegmentByCoords(curX, curY, nx, curY, style, arrow, strokeWidth);
                 curX = nx;
             } else if (cmd === 'V' || cmd === 'v') {
                 const y = nextNum();
                 if (!Number.isFinite(y)) break;
                 const ny = cmd === 'v' ? curY + y : y;
-                addSegmentByCoords(curX, curY, curX, ny, style, arrow);
+                addSegmentByCoords(curX, curY, curX, ny, style, arrow, strokeWidth);
                 curY = ny;
             } else if (cmd === 'Q' || cmd === 'q') {
                 const cx = nextNum();
@@ -1888,7 +2032,10 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                     ],
                     mode: 'quadratic',
                     style,
+                    ...(strokeWidth !== undefined ? { strokeWidth } : {}),
                     ...(arrow ? { arrow: true } : {}),
+                    ...(curveGroup ? { groupId: unescapeXml(curveGroup) } : {}),
+                    ...(curveFormula ? { formula: unescapeXml(curveFormula) } : {}),
                 });
                 curX = nx;
                 curY = ny;
@@ -1939,6 +2086,7 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
                         startAngle: arcInfo.startAngle,
                         endAngle: arcInfo.endAngle,
                         style,
+                        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
                     });
                 }
                 curX = nx;
@@ -1983,10 +2131,10 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         const y = normY(rawY);
         const fontSize = toFiniteNumber(getAttr(attrs, 'font-size'));
 
-        const isPointName = /^[A-Za-z](?:[0-9]{1,2}|['′]{1,2})?$/.test(text);
+        const isPointName = /^[A-Za-z](?:[0-9₀-₉]{1,2}|['′]{1,2})?$/.test(text);
         if (isPointName && !usedPointNames.has(text)) {
             let bestPt: FigurePoint | null = null;
-            let bestDist = 34;
+            let bestDist = 44;
             for (const p of points) {
                 if (p.label !== '') continue; // 已有绑定点名
                 const dist = Math.hypot(p.x - x, p.y - y);
@@ -2012,12 +2160,14 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
 
         const anchorAttr = getAttr(attrs, 'text-anchor');
         const anchor = anchorAttr === 'start' || anchorAttr === 'end' || anchorAttr === 'middle' ? anchorAttr : undefined;
+        const labelGroup = getAttr(attrs, 'data-curve-group');
         labels.push({
             text,
             x,
             y,
             ...(fontSize && fontSize > 0 ? { fontSize: roundCoord(fontSize) } : {}),
             ...(anchor ? { anchor } : {}),
+            ...(labelGroup ? { groupId: unescapeXml(labelGroup) } : {}),
         });
     }
 
@@ -2033,5 +2183,16 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         return null;
     }
 
-    return { width, height, ...(parsedAxes ? { axes: parsedAxes } : {}), points, segments, circles, arcs, curves, labels };
+    const parsed: FigureSpec = {
+        width,
+        height,
+        ...(parsedAxes ? { axes: parsedAxes } : {}),
+        points,
+        segments,
+        circles,
+        arcs,
+        curves,
+        labels,
+    };
+    return Math.abs(displayScale - 1) > 0.05 ? scaleFigureSpec(parsed, displayScale) : parsed;
 }

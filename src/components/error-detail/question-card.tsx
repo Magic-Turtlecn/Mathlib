@@ -51,7 +51,19 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                         <MarkdownEditor value={question.value} onChange={question.setValue} placeholder="Enter question text..." rows={8} className="w-full font-mono text-sm" />
                         <SaveCancelButtons onSave={question.submit} onCancel={question.cancel} />
                     </div>
-                ) : <><MarkdownRenderer content={item.questionText} /><QuestionFigure svg={item.figureSvg} onEnlarge={onEnlarge} /><QuestionOptions options={item.options} /></>}
+                ) : (
+                    <>
+                        <MarkdownRenderer content={item.questionText} />
+                        <QuestionFigure
+                            svg={item.figureSvg}
+                            onEnlarge={onEnlarge}
+                            onScaleSvg={(nextSvg) =>
+                                saveFields({ figureSvg: nextSvg, hasFigure: Boolean(nextSvg) })
+                            }
+                        />
+                        <QuestionOptions options={item.options} />
+                    </>
+                )}
 
                 <QuestionTags item={item} educationStage={educationStage} onChanged={reload} />
                 <QuestionMetadata item={item} onChanged={reload} />

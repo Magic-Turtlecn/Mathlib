@@ -93,21 +93,24 @@ function resolveLabels(options?: ExamWordOptions): ExamWordLabels {
     return { ...base, ...options?.labels };
 }
 
-/** 读取 SVG 的几何逻辑宽高（优先 viewBox，其次 width/height 属性） */
+/** 读取 SVG 的显示/几何逻辑宽高（优先显式 width/height 属性，其次 viewBox） */
 export function parseSvgDimensions(svg: string): { width: number; height: number } {
+    const widthMatch = svg.match(/<svg[^>]*\swidth\s*=\s*["']\s*(\d*\.?\d+)/i);
+    const heightMatch = svg.match(/<svg[^>]*\sheight\s*=\s*["']\s*(\d*\.?\d+)/i);
+    const attrW = widthMatch ? Number(widthMatch[1]) : 0;
+    const attrH = heightMatch ? Number(heightMatch[1]) : 0;
+    if (attrW > 0 && attrH > 0) {
+        return { width: attrW, height: attrH };
+    }
     const viewBoxMatch = svg.match(/viewBox\s*=\s*["']\s*[-+]?\d*\.?\d+[\s,]+[-+]?\d*\.?\d+[\s,]+(\d*\.?\d+)[\s,]+(\d*\.?\d+)\s*["']/i);
     if (viewBoxMatch) {
         const vw = Number(viewBoxMatch[1]);
         const vh = Number(viewBoxMatch[2]);
         if (vw > 0 && vh > 0) return { width: vw, height: vh };
     }
-    const widthMatch = svg.match(/<svg[^>]*\swidth\s*=\s*["']\s*(\d*\.?\d+)/i);
-    const heightMatch = svg.match(/<svg[^>]*\sheight\s*=\s*["']\s*(\d*\.?\d+)/i);
-    const w = widthMatch ? Number(widthMatch[1]) : 300;
-    const h = heightMatch ? Number(heightMatch[1]) : 200;
     return {
-        width: w > 0 ? w : 300,
-        height: h > 0 ? h : 200,
+        width: attrW > 0 ? attrW : 300,
+        height: attrH > 0 ? attrH : 200,
     };
 }
 
@@ -698,7 +701,7 @@ export async function buildExamWordDocument(
             docChildren.push(...markdownToDocxBlocks(question.questionText));
 
             if (question.figureSvg) {
-                const fig = await rasterizer(question.figureSvg, 380, 240);
+                const fig = await rasterizer(question.figureSvg, 460, 340);
                 if (fig) {
                     docChildren.push(
                         new Paragraph({

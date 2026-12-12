@@ -61,3 +61,84 @@ export function sanitizeFigureSvg(raw: unknown, maxLength: number = MAX_FIGURE_S
 export function figureSvgToDataUri(svg: string): string {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
+
+export interface SvgDisplayInfo {
+    baseWidth: number;
+    baseHeight: number;
+    width: number;
+    height: number;
+    scale: number;
+}
+
+function parsePositiveAttr(attrs: string, name: string): number | undefined {
+    const m = attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']\\s*(\\d*\\.?\\d+)\\s*(?:px)?["']`, 'i'));
+    if (!m) return undefined;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * 解析 SVG 的基准尺寸（来自 viewBox）与当前显示尺寸（来自 width/height 属性）。
+ */
+export function getSvgDisplayInfo(rawSvg: string | null | undefined): SvgDisplayInfo | null {
+    if (!rawSvg || typeof rawSvg !== 'string') return null;
+    const openMatch = rawSvg.match(/<svg\b([^>]*)>/i);
+    if (!openMatch) return null;
+    const attrs = openMatch[1];
+
+    const attrW = parsePositiveAttr(attrs, 'width');
+    const attrH = parsePositiveAttr(attrs, 'height');
+    const vbMatch = attrs.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+    let baseWidth: number | undefined;
+    let baseHeight: number | undefined;
+    if (vbMatch) {
+        const nums = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+        if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
+            baseWidth = Math.round(nums[2] * 10) / 10;
+            baseHeight = Math.round(nums[3] * 10) / 10;
+        }
+    }
+    if (baseWidth === undefined || baseHeight === undefined) {
+        if (attrW && attrH) {
+            baseWidth = attrW;
+            baseHeight = attrH;
+        } else {
+            return null;
+        }
+    }
+
+    const width = attrW ?? baseWidth;
+    const height = attrH ?? baseHeight;
+    const scale = Math.round((width / baseWidth) * 100) / 100;
+    return { baseWidth, baseHeight, width, height, scale };
+}
+
+/**
+ * 整体缩放任意 SVG 的显示尺寸（保留 viewBox 确保矢量清晰度），返回净化后的 SVG 字符串。
+ */
+export function scaleFigureSvg(rawSvg: string | null | undefined, targetScale: number): string | null {
+    if (!rawSvg || typeof rawSvg !== 'string' || !Number.isFinite(targetScale) || targetScale <= 0) {
+        return null;
+    }
+    const info = getSvgDisplayInfo(rawSvg);
+    if (!info) return null;
+
+    const clampedScale = Math.max(0.4, Math.min(3, Math.round(targetScale * 100) / 100));
+    const nextW = Math.max(40, Math.round(info.baseWidth * clampedScale));
+    const nextH = Math.max(40, Math.round(info.baseHeight * clampedScale));
+
+    const updated = rawSvg.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+        let nextAttrs = attrs
+            .replace(/\swidth\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+            .replace(/\sheight\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+        if (!/\bviewBox\s*=/i.test(nextAttrs)) {
+            nextAttrs += ` viewBox="0 0 ${info.baseWidth} ${info.baseHeight}"`;
+        }
+        if (Math.abs(clampedScale - 1) >= 0.01) {
+            nextAttrs += ` width="${nextW}" height="${nextH}"`;
+        }
+        return `<svg${nextAttrs}>`;
+    });
+
+    return sanitizeFigureSvg(updated);
+}

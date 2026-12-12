@@ -1,5 +1,7 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { prepareSvgForImg, QuestionFigure } from '@/components/question-figure';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 
@@ -30,5 +32,43 @@ describe('题目配图', () => {
 
     it('没有配图时不渲染', () => {
         expect(render(null)).toBe('');
+    });
+
+    it('存在显式缩放宽高时优先按 width/height 展示，并在提供 onScaleSvg 时支持放大/缩小', async () => {
+        const scaledPrepared = prepareSvgForImg(
+            '<svg viewBox="0 0 200 150" width="300" height="225"><circle cx="50" cy="50" r="20"/></svg>'
+        );
+        expect(scaledPrepared.width).toBe(300);
+        expect(scaledPrepared.height).toBe(225);
+
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        const onScaleSvg = vi.fn();
+
+        await act(async () => {
+            root.render(
+                <LanguageProvider>
+                    <QuestionFigure
+                        svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 150"><circle cx="50" cy="50" r="20"/></svg>'
+                        onScaleSvg={onScaleSvg}
+                    />
+                </LanguageProvider>
+            );
+        });
+
+        const zoomInBtn = container.querySelector('button[aria-label="放大配图"]') as HTMLButtonElement;
+        expect(zoomInBtn).toBeTruthy();
+        await act(async () => {
+            zoomInBtn.click();
+        });
+        expect(onScaleSvg).toHaveBeenCalledTimes(1);
+        expect(onScaleSvg.mock.calls[0][0]).toContain('width="230"');
+        expect(onScaleSvg.mock.calls[0][0]).toContain('height="173"');
+
+        await act(async () => root.unmount());
+        container.remove();
+        vi.unstubAllGlobals();
     });
 });

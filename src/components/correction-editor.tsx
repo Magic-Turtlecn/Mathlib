@@ -15,6 +15,8 @@ import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
+import { scaleFigureSpec } from "@/lib/figure-spec";
+import { getSvgDisplayInfo } from "@/lib/figure-svg";
 import { calculateGrade } from "@/lib/grade-calculator";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
@@ -215,6 +217,22 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 {/* 右侧：预览区 */}
                 <PreviewPanel
                     data={data}
+                    onScaleSvg={(nextSvg) => {
+                        const prevInfo = getSvgDisplayInfo(data.figureSvg);
+                        const nextInfo = getSvgDisplayInfo(nextSvg);
+                        const ratio =
+                            prevInfo && nextInfo && prevInfo.width > 0
+                                ? nextInfo.width / prevInfo.width
+                                : 1;
+                        update({
+                            figureSvg: nextSvg,
+                            figureSpec:
+                                data.figureSpec && Math.abs(ratio - 1) > 0.01
+                                    ? scaleFigureSpec(data.figureSpec, ratio)
+                                    : data.figureSpec,
+                            hasFigure: Boolean(nextSvg),
+                        });
+                    }}
                     questionActions={
                         <div className="flex flex-wrap gap-2">
                             <Button

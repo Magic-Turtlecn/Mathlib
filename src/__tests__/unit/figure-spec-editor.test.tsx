@@ -6,6 +6,7 @@ import { clientPointToSvgCoords } from '@/components/figure-editor/figure-canvas
 import { computeSmartSnap } from '@/components/figure-editor/figure-snap';
 import { FigureEditorDialog } from '@/components/figure-editor/figure-editor-dialog';
 import { FigureSpecEditor } from '@/components/figure-editor/figure-spec-editor';
+import { removeSelectionFromSpec } from '@/components/figure-editor/figure-spec-mutations';
 import type { FigureSpec } from '@/lib/figure-spec';
 
 let container: HTMLDivElement;
@@ -768,6 +769,27 @@ describe('FigureSpecEditor 与 FigureEditorDialog', () => {
         // y = 6/x 有两支，加上前面拟合的 1 条抛物线，共 3 条曲线
         expect(latest.curves).toHaveLength(3);
         expect(latest.labels.some((l) => l.text === 'y = 6/x')).toBe(true);
+
+        // 3. 切换回「选择/移动」工具后删除拟合出的抛物线，对应的方程标注 y = x² - 2x 应同步被删除（保留 y = 6/x）
+        const selectToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('选择/移动')
+        );
+        await act(async () => {
+            selectToolBtn?.click();
+        });
+        const parabolaHit = container.querySelector('[data-figure-hit="curve-0"]') as SVGElement;
+        expect(parabolaHit).toBeTruthy();
+        await act(async () => {
+            parabolaHit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+        const deleteCurveBtn = container.querySelector('button[aria-label="删除选中元素"]') as HTMLButtonElement;
+        expect(deleteCurveBtn).toBeTruthy();
+        await act(async () => {
+            deleteCurveBtn.click();
+        });
+        expect(latest.curves).toHaveLength(2);
+        expect(latest.labels.some((l) => l.text === 'y = x² - 2x')).toBe(false);
+        expect(latest.labels.some((l) => l.text === 'y = 6/x')).toBe(true);
     });
 
     it('存在坐标系时即使未开网格吸附也自动吸附整数刻度点；数值输入无增减箭头且支持输入 -8；支持拖拽轴端改变坐标范围', async () => {
@@ -947,5 +969,329 @@ describe('FigureSpecEditor 与 FigureEditorDialog', () => {
         });
         expect(xMinInput.value).toBe('-8');
         expect(latest.axes?.xMin).toBe(-8);
+    });
+
+    it('支持坐标系整点吸附开关、删除点时同步清理关联字母、多选批量操作、线宽选择与整体缩放', async () => {
+        const axesSpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            axes: {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -5,
+                xMax: 5,
+                yMin: -4,
+                yMax: 4,
+            },
+            points: [
+                { id: 'A', x: 180, y: 100, showDot: true },
+                { id: 'B', x: 220, y: 100, showDot: true },
+                { id: 'P1', x: 100, y: 160, label: '', showDot: true },
+            ],
+            segments: [{ from: 'A', to: 'B', style: 'solid' }],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [
+                { text: 'C', x: 94, y: 146 }, // 靠近匿名点 P1 的字母标注
+                { text: 'y = 2x', x: 240, y: 60 },
+            ],
+        };
+
+        // 1. snapToAxesGrid=false 时不再吸附坐标系整数刻度交点
+        const pointMap = new Map(axesSpec.points.map((p) => [p.id, p]));
+        const disabledSnap = computeSmartSnap(
+            { x: 160 + 2 * 20 + 3, y: 120 - 3 * 20 - 2 },
+            axesSpec,
+            pointMap,
+            { snapToGrid: false, snapToAxesGrid: false, gridStep: 20 }
+        );
+        expect(disabledSnap.kind).toBe('free');
+
+        // 2. 删除点 P1 时，其附近对应的单字母标注 'C' 也一并被删除（保留公式文本 'y = 2x'）
+        const afterDeleteP1 = removeSelectionFromSpec(axesSpec, { kind: 'point', index: 2 });
+        expect(afterDeleteP1.points.some((p) => p.id === 'P1')).toBe(false);
+        expect(afterDeleteP1.labels.some((l) => l.text === 'C')).toBe(false);
+        expect(afterDeleteP1.labels.some((l) => l.text === 'y = 2x')).toBe(true);
+
+        // 3. 交互测试：整点吸附开关、Shift+点击多选批量修改线宽/删除、线宽选择器、整体缩放
+        let latest = axesSpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(axesSpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        // 3a. 存在坐标系时展示「整点吸附: 开」，点击可切换为关
+        const axesSnapBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('整点吸附: 开')
+        );
+        expect(axesSnapBtn).toBeTruthy();
+        await act(async () => {
+            axesSnapBtn?.click();
+        });
+        expect(container.textContent).toContain('整点吸附: 关');
+
+        // 3b. 连线工具下提供「线条粗细」下拉选项
+        const segToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('连线')
+        );
+        await act(async () => {
+            segToolBtn?.click();
+        });
+        const strokeSelect = container.querySelector('select[aria-label="线条粗细"]') as HTMLSelectElement;
+        expect(strokeSelect).toBeTruthy();
+        await act(async () => {
+            strokeSelect.value = '3';
+            strokeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(strokeSelect.value).toBe('3');
+
+        // 3c. 切回选择工具，Shift+点击同时选中点 A 与线段 AB，状态栏显示多选且支持批量删除
+        const selectToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('选择/移动')
+        );
+        await act(async () => {
+            selectToolBtn?.click();
+        });
+
+        const ptA = container.querySelector('[data-figure-hit="point-0"]') as SVGElement;
+        const segAB = container.querySelector('[data-figure-hit="segment-0"]') as SVGElement;
+        await act(async () => {
+            ptA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+        await act(async () => {
+            segAB.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, shiftKey: true }));
+        });
+        expect(container.textContent).toContain('2 个元素');
+
+        const batchStrokeSelect = container.querySelector('select[aria-label="批量修改线宽"]') as HTMLSelectElement;
+        expect(batchStrokeSelect).toBeTruthy();
+        await act(async () => {
+            batchStrokeSelect.value = '4';
+            batchStrokeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(latest.segments[0].strokeWidth).toBe(4);
+
+        const batchDotSelect = container.querySelector('select[aria-label="批量修改点大小"]') as HTMLSelectElement;
+        expect(batchDotSelect).toBeTruthy();
+        await act(async () => {
+            batchDotSelect.value = '1.5';
+            batchDotSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(latest.points[0].dotRadius).toBe(1.5);
+
+        const batchDeleteBtn = container.querySelector('button[aria-label="批量删除选中元素"]') as HTMLButtonElement;
+        expect(batchDeleteBtn).toBeTruthy();
+        await act(async () => {
+            batchDeleteBtn.click();
+        });
+        expect(latest.points.some((p) => p.id === 'A')).toBe(false);
+        expect(latest.segments).toHaveLength(0);
+
+        // 3d. 点击「整体放大图形」按钮，画布与剩余元素等比放大
+        const beforeW = latest.width ?? 320;
+        const scaleUpBtn = container.querySelector('button[aria-label="整体放大图形"]') as HTMLButtonElement;
+        expect(scaleUpBtn).toBeTruthy();
+        await act(async () => {
+            scaleUpBtn.click();
+        });
+        expect(latest.width).toBeGreaterThan(beforeW);
+    });
+
+    it('选中线段后展示两端拖拽手柄，支持沿原方向拖拽改变线段长度', async () => {
+        const segSpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            points: [
+                { id: 'A', x: 60, y: 180 },
+                { id: 'B', x: 140, y: 120 }, // dx=80, dy=-60 -> 长度 100px
+            ],
+            segments: [{ from: 'A', to: 'B', style: 'solid' }],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        let latest = segSpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(segSpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        const svgEl = container.querySelector('svg[viewBox="0 0 320 240"]') as SVGSVGElement;
+        vi.spyOn(svgEl, 'getBoundingClientRect').mockReturnValue({
+            left: 0,
+            top: 0,
+            width: 320,
+            height: 240,
+            right: 320,
+            bottom: 240,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+        });
+
+        // 1. 点击选中线段 AB -> 展示两端拖拽手柄
+        const segHit = container.querySelector('[data-figure-hit="segment-0"]') as SVGElement;
+        await act(async () => {
+            segHit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        });
+        const endToHandle = container.querySelector('[data-figure-hit="segment-end-to"]') as SVGElement;
+        expect(endToHandle).toBeTruthy();
+
+        // 2. 沿原方向延长 50%（+40, -30 -> 目标 (180, 90)，稍微偏 2px 测试方向锁定）
+        await act(async () => {
+            endToHandle.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 140, clientY: 120 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: 180, clientY: 92 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+
+        const newLen = Math.hypot(latest.points[1].x - 60, latest.points[1].y - 180);
+        expect(newLen).toBeGreaterThan(140);
+        // 保持 3:4:5 的斜率比例 (-0.75)
+        const slope = (latest.points[1].y - 180) / (latest.points[1].x - 60);
+        expect(slope).toBeCloseTo(-0.75, 1);
+    });
+
+    it('修改坐标系原点、步长与刻度范围时，已绘制的点、圆与函数图像同步跟随变化', async () => {
+        const specWithAxes: FigureSpec = {
+            width: 320,
+            height: 240,
+            axes: {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -3,
+                xMax: 3,
+                yMin: -3,
+                yMax: 3,
+                showTicks: true,
+                showTickLabels: true,
+                showGrid: false,
+            },
+            // 点 A 在数学坐标 (2, 1) -> (200, 100)，圆半径 40（数学半径 2）
+            points: [{ id: 'A', x: 200, y: 100, showDot: true }],
+            segments: [],
+            circles: [{ center: 'A', cx: 200, cy: 100, r: 40, style: 'solid' }],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        let latest = specWithAxes;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(specWithAxes);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        // 1. 通过「输入解析式」绘制 y = x，当前范围 [-3, 3]
+        const curveToolBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('画曲线')
+        );
+        await act(async () => {
+            curveToolBtn?.click();
+        });
+        const plotBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('输入解析式')
+        );
+        await act(async () => {
+            plotBtn?.click();
+        });
+        const formulaInput = document.body.querySelector('input[aria-label="函数解析式"]') as HTMLInputElement;
+        const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        await act(async () => {
+            setNativeValue?.call(formulaInput, 'y = x');
+            formulaInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        const submitPlotBtn = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '生成函数图像'
+        );
+        await act(async () => {
+            submitPlotBtn?.click();
+        });
+        expect(latest.curves?.[0].points[1].x).toBe(220); // xMax=3 -> 160 + 3*20 = 220
+
+        // 2. 双击坐标轴修改步长为 30、原点 X 为 140、xMax 为 5
+        const selectBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('选择/移动')
+        );
+        await act(async () => {
+            selectBtn?.click();
+        });
+        const axesX = container.querySelector('[data-figure-hit="axes-x"]') as SVGElement;
+        await act(async () => {
+            axesX.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+
+        const originXInput = document.body.querySelector('input[aria-label="坐标系原点 X"]') as HTMLInputElement;
+        const stepInput = document.body.querySelector('input[aria-label="坐标系步长"]') as HTMLInputElement;
+        const xMaxInput = document.body.querySelector('input[aria-label="X 轴最大值"]') as HTMLInputElement;
+
+        await act(async () => {
+            setNativeValue?.call(originXInput, '140');
+            originXInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await act(async () => {
+            setNativeValue?.call(stepInput, '30');
+            stepInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await act(async () => {
+            setNativeValue?.call(xMaxInput, '5');
+            xMaxInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        // 点 A 仍保持在数学坐标 (2, 1)：x = 140 + 2*30 = 200, y = 120 - 1*30 = 90；圆半径 = 2*30 = 60
+        expect(latest.points[0].x).toBe(200);
+        expect(latest.points[0].y).toBe(90);
+        expect(latest.circles[0].r).toBe(60);
+        // 函数 y = x 自动随新范围与步长重绘至 yMax=3 -> x=3 -> 140 + 3*30 = 230
+        expect(latest.curves?.[0].points[1].x).toBe(230);
+        expect(latest.curves?.[0].points[1].y).toBe(30);
     });
 });

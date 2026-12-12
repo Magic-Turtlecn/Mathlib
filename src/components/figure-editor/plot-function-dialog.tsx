@@ -20,12 +20,14 @@ import {
     DEFAULT_FIGURE_WIDTH,
     type FigureSpec,
 } from "@/lib/figure-spec";
+import { createCurveGroupId } from "./figure-spec-mutations";
 
 interface PlotFunctionDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     spec: FigureSpec;
     defaultStyle?: "solid" | "dashed";
+    defaultStrokeWidth?: number;
     onApply: (nextSpec: FigureSpec, selectCurveIndex: number) => void;
 }
 
@@ -46,6 +48,7 @@ export function PlotFunctionDialog({
     onOpenChange,
     spec,
     defaultStyle = "solid",
+    defaultStrokeWidth = 2,
     onApply,
 }: PlotFunctionDialogProps) {
     const [formula, setFormula] = useState("y = x^2 - 2x");
@@ -68,11 +71,18 @@ export function PlotFunctionDialog({
     const handleSubmit = () => {
         if (!preview.ok) return;
         const existingCurves = spec.curves ?? [];
-        const nextCurves = [...existingCurves, ...preview.curves];
+        const groupId = createCurveGroupId();
+        const styledCurves = preview.curves.map((cv) => ({
+            ...cv,
+            groupId,
+            formula: formula.trim(),
+            ...(defaultStrokeWidth !== 2 ? { strokeWidth: defaultStrokeWidth } : {}),
+        }));
+        const nextCurves = [...existingCurves, ...styledCurves];
         const labelText = customLabel.trim() || preview.formulaText;
         const nextLabels =
             autoLabel && preview.suggestedLabel
-                ? [...spec.labels, { ...preview.suggestedLabel, text: labelText }]
+                ? [...spec.labels, { ...preview.suggestedLabel, text: labelText, groupId }]
                 : spec.labels;
 
         onApply(

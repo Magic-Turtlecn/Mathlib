@@ -37,6 +37,8 @@ export interface SnapResult {
 
 export interface ComputeSmartSnapOptions {
     snapToGrid: boolean;
+    /** 是否启用坐标系整点刻度交点吸附（默认 true） */
+    snapToAxesGrid?: boolean;
     gridStep: number;
     /** 在查找已有顶点吸附时排除的顶点 ID（如当前拖拽点或连线起点） */
     excludePointId?: string;
@@ -76,6 +78,7 @@ export function computeSmartSnap(
 ): SnapResult {
     const {
         snapToGrid,
+        snapToAxesGrid = true,
         gridStep,
         excludePointId,
         originPoint,
@@ -190,7 +193,7 @@ export function computeSmartSnap(
                 snapToGrid && gridStep > 0
                     ? Math.round(rawPos.x / gridStep) * gridStep
                     : round1(rawPos.x);
-            if (spec.axes) {
+            if (spec.axes && snapToAxesGrid) {
                 const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
                 const kx = Math.round((rawPos.x - spec.axes.originX) / step);
                 const ax = round1(spec.axes.originX + kx * step);
@@ -219,7 +222,7 @@ export function computeSmartSnap(
                 snapToGrid && gridStep > 0
                     ? Math.round(rawPos.y / gridStep) * gridStep
                     : round1(rawPos.y);
-            if (spec.axes) {
+            if (spec.axes && snapToAxesGrid) {
                 const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
                 const ky = Math.round((spec.axes.originY - rawPos.y) / step);
                 const ay = round1(spec.axes.originY - ky * step);
@@ -417,8 +420,8 @@ export function computeSmartSnap(
         };
     }
 
-    // 7. 坐标系整数刻度交点吸附（只要画布存在坐标系即始终自动生效，便于精确定位坐标点）
-    if (spec.axes) {
+    // 7. 坐标系整数刻度交点吸附（受 snapToAxesGrid 开关控制）
+    if (spec.axes && snapToAxesGrid) {
         const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
         const xMin = Math.min(0, Math.round(spec.axes.xMin));
         const xMax = Math.max(1, Math.round(spec.axes.xMax));

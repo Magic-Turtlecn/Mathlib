@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
     Axis3d,
+    BoxSelect,
     Circle as CircleIcon,
     Compass,
+    Crosshair,
     FunctionSquare,
     Grid3x3,
     Magnet,
@@ -15,6 +17,7 @@ import {
     MousePointer2,
     Pencil,
     Scan,
+    Scaling,
     Slash,
     Spline,
     Trash2,
@@ -30,20 +33,33 @@ import {
     DEFAULT_FIGURE_HEIGHT,
     DEFAULT_FIGURE_WIDTH,
     normalizeFigureSpecBounds,
+    scaleFigureSpec,
     type FigureSpec,
 } from "@/lib/figure-spec";
 import { DEFAULT_GRID_STEP, FigureCanvas } from "./figure-canvas";
 import { FigureElementEditorDialog } from "./figure-element-editor-dialog";
-import { formatSelectionSummary, removeSelectionFromSpec } from "./figure-spec-mutations";
+import {
+    formatSelectionsSummary,
+    removeSelectionsFromSpec,
+    updateSelectionsStyleInSpec,
+} from "./figure-spec-mutations";
 import { NumericTextInput } from "./numeric-text-input";
 import { PlotFunctionDialog } from "./plot-function-dialog";
-import type { CurveDrawMode, FigureSelection, FigureTool } from "./types";
+import {
+    DOT_RADIUS_OPTIONS,
+    STROKE_WIDTH_OPTIONS,
+    type CurveDrawMode,
+    type FigureSelection,
+    type FigureSelectionItem,
+    type FigureTool,
+} from "./types";
 
 interface FigureSpecEditorProps {
     value: FigureSpec;
     onChange: (next: FigureSpec) => void;
     compact?: boolean;
     fillHeight?: boolean;
+    onScaleApplied?: () => void;
 }
 
 const MAX_UNDO_STEPS = 30;
@@ -70,19 +86,24 @@ export function FigureSpecEditor({
     onChange,
     compact = false,
     fillHeight = false,
+    onScaleApplied,
 }: FigureSpecEditorProps) {
     const [tool, setTool] = useState<FigureTool>("select");
     const [toolSession, setToolSession] = useState(0);
     const [segmentStyle, setSegmentStyle] = useState<"solid" | "dashed">("solid");
+    const [strokeWidth, setStrokeWidth] = useState<number>(2);
+    const [dotRadius, setDotRadius] = useState<number>(2.8);
     const [curveMode, setCurveMode] = useState<CurveDrawMode>("smooth");
     const [autoLabelCurve, setAutoLabelCurve] = useState(true);
     const [plotDialogOpen, setPlotDialogOpen] = useState(false);
     const [showGrid, setShowGrid] = useState(false);
     const [snapToGrid, setSnapToGrid] = useState(false);
+    const [snapToAxesGrid, setSnapToAxesGrid] = useState(true);
+    const [boxSelectMode, setBoxSelectMode] = useState(false);
     const [zoom, setZoom] = useState<number>(1);
     const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const [selection, setSelection] = useState<FigureSelection>(null);
+    const [selections, setSelections] = useState<FigureSelectionItem[]>([]);
     const [editingElement, setEditingElement] = useState<FigureSelection>(null);
     const [undoStack, setUndoStack] = useState<FigureSpec[]>([]);
 
@@ -101,7 +122,7 @@ export function FigureSpecEditor({
         const previous = undoStack[undoStack.length - 1];
         setUndoStack((prev) => prev.slice(0, -1));
         onChange(previous);
-        setSelection(null);
+        setSelections([]);
         setEditingElement(null);
     };
 
@@ -113,7 +134,7 @@ export function FigureSpecEditor({
             ),
             true
         );
-        setSelection(null);
+        setSelections([]);
         setEditingElement(null);
         setPanOffset({ x: 0, y: 0 });
     };
@@ -121,11 +142,14 @@ export function FigureSpecEditor({
     const handleSelectTool = (nextTool: FigureTool) => {
         setTool(nextTool);
         setToolSession((s) => s + 1);
+        if (nextTool !== "select" && boxSelectMode) {
+            setBoxSelectMode(false);
+        }
         if (nextTool === "add-axes" && !value.axes) {
             const w = value.width || DEFAULT_FIGURE_WIDTH;
             const h = value.height || DEFAULT_FIGURE_HEIGHT;
             handleSpecChange({ ...value, axes: createDefaultFigureAxes(w, h, "full") }, true);
-            setSelection({ kind: "axes" });
+            setSelections([{ kind: "axes" }]);
         }
     };
 
@@ -145,11 +169,10 @@ export function FigureSpecEditor({
         }
     };
 
-    // 支持 Delete / Backspace 快捷删除当前选中图元
+    // 支持 Delete / Backspace 快捷删除、Escape 清空选中、Ctrl+A 全选图元
     useEffect(() => {
-        if (!selection || editingElement) return;
+        if (editingElement) return;
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "Delete" && e.key !== "Backspace") return;
             const target = e.target as HTMLElement | null;
             if (
                 target &&
@@ -160,15 +183,54 @@ export function FigureSpecEditor({
             ) {
                 return;
             }
-            e.preventDefault();
-            handleSpecChange(removeSelectionFromSpec(value, selection), true);
-            setSelection(null);
+            if ((e.key === "Delete" || e.key === "Backspace") && selections.length > 0) {
+                e.preventDefault();
+                handleSpecChange(removeSelectionsFromSpec(value, selections), true);
+                setSelections([]);
+                return;
+            }
+            if (e.key === "Escape" && selections.length > 0 && tool === "select") {
+                setSelections([]);
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && tool === "select") {
+                const all: FigureSelectionItem[] = [
+                    ...value.points.map((_, index) => ({ kind: "point" as const, index })),
+                    ...value.segments.map((_, index) => ({ kind: "segment" as const, index })),
+                    ...value.circles.map((_, index) => ({ kind: "circle" as const, index })),
+                    ...value.arcs.map((_, index) => ({ kind: "arc" as const, index })),
+                    ...(value.curves ?? []).map((_, index) => ({ kind: "curve" as const, index })),
+                    ...value.labels.map((_, index) => ({ kind: "label" as const, index })),
+                    ...(value.axes ? [{ kind: "axes" as const }] : []),
+                ];
+                if (all.length > 0) {
+                    e.preventDefault();
+                    setSelections(all);
+                }
+            }
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [selection, editingElement, value, handleSpecChange]);
+    }, [selections, editingElement, tool, value, handleSpecChange]);
 
     const curvesCount = (value.curves ?? []).length;
+    const singleSelection = selections.length === 1 ? selections[0] : null;
+    const hasSelectedStrokes = selections.some(
+        (s) =>
+            s.kind === "segment" ||
+            s.kind === "circle" ||
+            s.kind === "arc" ||
+            s.kind === "curve"
+    );
+    const hasSelectedPoints = selections.some((s) => s.kind === "point");
+    const hasAnyElement =
+        Boolean(value.axes) ||
+        value.points.length > 0 ||
+        value.segments.length > 0 ||
+        value.circles.length > 0 ||
+        value.arcs.length > 0 ||
+        curvesCount > 0 ||
+        value.labels.length > 0;
 
     const applyZoom = useCallback((nextZoom: number) => {
         setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom)));
@@ -201,6 +263,15 @@ export function FigureSpecEditor({
         setZoom(1);
     };
 
+    const handleScaleFigure = (factor: number) => {
+        if (!hasAnyElement) return;
+        const scaled = scaleFigureSpec(value, factor);
+        if (scaled !== value) {
+            handleSpecChange(scaled, true);
+            onScaleApplied?.();
+        }
+    };
+
     const renderWorkspace = (fullscreenMode: boolean) => (
         <div
             className={
@@ -230,19 +301,75 @@ export function FigureSpecEditor({
                         );
                     })}
 
-                    {(tool === "add-segment" || tool === "add-circle" || tool === "add-curve") && (
+                    {tool === "select" && (
                         <Button
                             type="button"
-                            variant="outline"
+                            variant={boxSelectMode ? "secondary" : "outline"}
                             size="sm"
-                            onClick={() =>
-                                setSegmentStyle((prev) => (prev === "solid" ? "dashed" : "solid"))
-                            }
-                            className="h-7 px-2 text-xs ml-1"
-                            title="切换新绘制线条的实线/虚线样式"
+                            aria-pressed={boxSelectMode}
+                            onClick={() => setBoxSelectMode((prev) => !prev)}
+                            className="h-7 px-2 text-xs gap-1 ml-1"
+                            title="开启框选模式（也可按住 Shift 拖拽或 Ctrl/Shift+点击多选）"
                         >
-                            {segmentStyle === "dashed" ? "当前: 虚线" : "当前: 实线"}
+                            <BoxSelect className="h-3.5 w-3.5" />
+                            <span>{boxSelectMode ? "框选: 开" : "框选"}</span>
                         </Button>
+                    )}
+
+                    {(tool === "add-point" || tool === "add-circle") && (
+                        <select
+                            value={String(dotRadius)}
+                            onChange={(e) => {
+                                const nextDr = Number(e.target.value);
+                                if (Number.isFinite(nextDr) && nextDr > 0) {
+                                    setDotRadius(nextDr);
+                                }
+                            }}
+                            aria-label="点大小"
+                            title="设置新添加点的圆点半径大小"
+                            className="h-7 rounded-md border bg-background px-1.5 text-xs ml-1"
+                        >
+                            {DOT_RADIUS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={String(opt.value)}>
+                                    点: {opt.label}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+
+                    {(tool === "add-segment" || tool === "add-circle" || tool === "add-curve") && (
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                    setSegmentStyle((prev) => (prev === "solid" ? "dashed" : "solid"))
+                                }
+                                className="h-7 px-2 text-xs ml-1"
+                                title="切换新绘制线条的实线/虚线样式"
+                            >
+                                {segmentStyle === "dashed" ? "当前: 虚线" : "当前: 实线"}
+                            </Button>
+                            <select
+                                value={String(strokeWidth)}
+                                onChange={(e) => {
+                                    const nextSw = Number(e.target.value);
+                                    if (Number.isFinite(nextSw) && nextSw > 0) {
+                                        setStrokeWidth(nextSw);
+                                    }
+                                }}
+                                aria-label="线条粗细"
+                                title="设置新绘制线条/圆/曲线的粗细"
+                                className="h-7 rounded-md border bg-background px-1.5 text-xs"
+                            >
+                                {STROKE_WIDTH_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={String(opt.value)}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </>
                     )}
 
                     {tool === "add-curve" && (
@@ -353,6 +480,20 @@ export function FigureSpecEditor({
                         <Magnet className="h-3.5 w-3.5" />
                         <span>{snapToGrid ? "网格吸附: 开" : "网格吸附: 关"}</span>
                     </Button>
+                    {value.axes && (
+                        <Button
+                            type="button"
+                            variant={snapToAxesGrid ? "secondary" : "ghost"}
+                            size="sm"
+                            aria-pressed={snapToAxesGrid}
+                            onClick={() => setSnapToAxesGrid((prev) => !prev)}
+                            className="h-7 px-2 text-xs gap-1"
+                            title="开启或关闭坐标系整点刻度交点吸附"
+                        >
+                            <Crosshair className="h-3.5 w-3.5" />
+                            <span>{snapToAxesGrid ? "整点吸附: 开" : "整点吸附: 关"}</span>
+                        </Button>
+                    )}
                     <Button
                         type="button"
                         variant="ghost"
@@ -409,10 +550,14 @@ export function FigureSpecEditor({
                 tool={tool}
                 toolSession={toolSession}
                 segmentStyle={segmentStyle}
+                strokeWidth={strokeWidth}
+                dotRadius={dotRadius}
                 curveMode={curveMode}
                 autoLabelCurve={autoLabelCurve}
                 showGrid={showGrid}
                 snapToGrid={snapToGrid}
+                snapToAxesGrid={snapToAxesGrid}
+                boxSelectMode={boxSelectMode}
                 gridStep={DEFAULT_GRID_STEP}
                 zoom={zoom}
                 panOffset={panOffset}
@@ -420,8 +565,8 @@ export function FigureSpecEditor({
                 fillHeight={fillHeight}
                 onZoomChange={applyZoom}
                 onPanChange={setPanOffset}
-                selection={selection}
-                onSelect={setSelection}
+                selections={selections}
+                onSelectionsChange={setSelections}
                 onEditElement={setEditingElement}
                 onChange={handleSpecChange}
             />
@@ -438,14 +583,14 @@ export function FigureSpecEditor({
                         {value.circles.length + value.arcs.length} 圆/弧 · {curvesCount} 曲线 ·{" "}
                         {value.labels.length} 文本
                     </span>
-                    {selection && (
+                    {singleSelection && (
                         <div className="inline-flex items-center gap-1 rounded-md border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">
                             <span className="font-medium">
-                                已选中：{formatSelectionSummary(value, selection)}
+                                已选中：{formatSelectionsSummary(value, selections)}
                             </span>
                             <button
                                 type="button"
-                                onClick={() => setEditingElement(selection)}
+                                onClick={() => setEditingElement(singleSelection)}
                                 className="inline-flex items-center gap-0.5 ml-1 underline hover:opacity-80"
                             >
                                 <Pencil className="h-2.5 w-2.5" />
@@ -454,8 +599,8 @@ export function FigureSpecEditor({
                             <button
                                 type="button"
                                 onClick={() => {
-                                    handleSpecChange(removeSelectionFromSpec(value, selection), true);
-                                    setSelection(null);
+                                    handleSpecChange(removeSelectionsFromSpec(value, selections), true);
+                                    setSelections([]);
                                 }}
                                 className="ml-1 text-destructive hover:opacity-80"
                                 title="删除选中元素（Delete）"
@@ -465,9 +610,150 @@ export function FigureSpecEditor({
                             </button>
                         </div>
                     )}
+                    {selections.length > 1 && (
+                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-md border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">
+                            <span className="font-medium">
+                                已选中：{formatSelectionsSummary(value, selections)}
+                            </span>
+                            {hasSelectedStrokes && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            handleSpecChange(
+                                                updateSelectionsStyleInSpec(value, selections, {
+                                                    style: "solid",
+                                                }),
+                                                true
+                                            )
+                                        }
+                                        className="rounded border border-emerald-500/30 bg-background/80 px-1.5 py-0.5 text-[10px] hover:bg-background"
+                                    >
+                                        设为实线
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            handleSpecChange(
+                                                updateSelectionsStyleInSpec(value, selections, {
+                                                    style: "dashed",
+                                                }),
+                                                true
+                                            )
+                                        }
+                                        className="rounded border border-emerald-500/30 bg-background/80 px-1.5 py-0.5 text-[10px] hover:bg-background"
+                                    >
+                                        设为虚线
+                                    </button>
+                                    <select
+                                        defaultValue=""
+                                        aria-label="批量修改线宽"
+                                        onChange={(e) => {
+                                            const sw = Number(e.target.value);
+                                            if (Number.isFinite(sw) && sw > 0) {
+                                                handleSpecChange(
+                                                    updateSelectionsStyleInSpec(value, selections, {
+                                                        strokeWidth: sw,
+                                                    }),
+                                                    true
+                                                );
+                                            }
+                                            e.target.value = "";
+                                        }}
+                                        className="h-5 rounded border border-emerald-500/30 bg-background/90 px-1 text-[10px]"
+                                    >
+                                        <option value="" disabled>
+                                            改线宽
+                                        </option>
+                                        {STROKE_WIDTH_OPTIONS.map((opt) => (
+                                            <option key={opt.value} value={String(opt.value)}>
+                                                {opt.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </>
+                            )}
+                            {hasSelectedPoints && (
+                                <select
+                                    defaultValue=""
+                                    aria-label="批量修改点大小"
+                                    onChange={(e) => {
+                                        const dr = Number(e.target.value);
+                                        if (Number.isFinite(dr) && dr > 0) {
+                                            handleSpecChange(
+                                                updateSelectionsStyleInSpec(value, selections, {
+                                                    showDot: true,
+                                                    dotRadius: dr,
+                                                }),
+                                                true
+                                            );
+                                        }
+                                        e.target.value = "";
+                                    }}
+                                    className="h-5 rounded border border-emerald-500/30 bg-background/90 px-1 text-[10px]"
+                                >
+                                    <option value="" disabled>
+                                        改点大小
+                                    </option>
+                                    {DOT_RADIUS_OPTIONS.map((opt) => (
+                                        <option key={opt.value} value={String(opt.value)}>
+                                            {opt.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setSelections([])}
+                                className="underline hover:opacity-80"
+                            >
+                                取消
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    handleSpecChange(removeSelectionsFromSpec(value, selections), true);
+                                    setSelections([]);
+                                }}
+                                className="text-destructive hover:opacity-80"
+                                title="批量删除选中元素（Delete）"
+                                aria-label="批量删除选中元素"
+                            >
+                                <Trash2 className="h-3 w-3" />
+                            </button>
+                        </div>
+                    )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex items-center rounded border bg-background/70 px-1">
+                        <Scaling className="h-3 w-3 text-muted-foreground mr-1" />
+                        <span className="text-[10px] text-muted-foreground mr-1">整体缩放</span>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={!hasAnyElement}
+                            onClick={() => handleScaleFigure(0.85)}
+                            className="h-5 w-5 p-0 text-xs"
+                            aria-label="整体缩小图形"
+                            title="按比例缩小整幅图形（相对题干更小）"
+                        >
+                            -
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={!hasAnyElement}
+                            onClick={() => handleScaleFigure(1.2)}
+                            className="h-5 w-5 p-0 text-xs"
+                            aria-label="整体放大图形"
+                            title="按比例放大整幅图形（相对题干更大）"
+                        >
+                            +
+                        </Button>
+                    </div>
                     <Button
                         type="button"
                         variant="ghost"
@@ -485,9 +771,10 @@ export function FigureSpecEditor({
                         max={4000}
                         integer
                         value={value.width || DEFAULT_FIGURE_WIDTH}
-                        onValueChange={(nextWidth) =>
-                            handleSpecChange({ ...value, width: nextWidth }, false)
-                        }
+                        onValueChange={(nextWidth) => {
+                            onScaleApplied?.();
+                            handleSpecChange({ ...value, width: nextWidth }, false);
+                        }}
                         aria-label="画布宽度"
                         className="h-6 w-14 px-1 text-[11px] font-mono text-center"
                     />
@@ -497,9 +784,10 @@ export function FigureSpecEditor({
                         max={4000}
                         integer
                         value={value.height || DEFAULT_FIGURE_HEIGHT}
-                        onValueChange={(nextHeight) =>
-                            handleSpecChange({ ...value, height: nextHeight }, false)
-                        }
+                        onValueChange={(nextHeight) => {
+                            onScaleApplied?.();
+                            handleSpecChange({ ...value, height: nextHeight }, false);
+                        }}
                         aria-label="画布高度"
                         className="h-6 w-14 px-1 text-[11px] font-mono text-center"
                     />
@@ -537,7 +825,7 @@ export function FigureSpecEditor({
                 spec={value}
                 onClose={() => setEditingElement(null)}
                 onChange={handleSpecChange}
-                onDeleted={() => setSelection(null)}
+                onDeleted={() => setSelections([])}
             />
 
             {/* 输入函数解析式直接绘图的弹窗 */}
@@ -547,9 +835,10 @@ export function FigureSpecEditor({
                     onOpenChange={setPlotDialogOpen}
                     spec={value}
                     defaultStyle={segmentStyle}
+                    defaultStrokeWidth={strokeWidth}
                     onApply={(nextSpec, selectCurveIdx) => {
                         handleSpecChange(nextSpec, true);
-                        setSelection({ kind: "curve", index: selectCurveIdx });
+                        setSelections([{ kind: "curve", index: selectCurveIdx }]);
                     }}
                 />
             )}

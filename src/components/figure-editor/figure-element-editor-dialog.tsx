@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Axis3d, Plus, Trash2 } from "lucide-react";
-import { FormulaEditor } from "@/components/formula-editor";
+import { FormulaEditor, type FormulaInsertOptions } from "@/components/formula-editor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -30,9 +30,92 @@ import {
     type FigureSegment,
     type FigureSpec,
 } from "@/lib/figure-spec";
-import { removeSelectionFromSpec, renamePointInSpec } from "./figure-spec-mutations";
+import {
+    createCurveGroupId,
+    removeSelectionFromSpec,
+    renamePointInSpec,
+    updateAxesInSpec,
+} from "./figure-spec-mutations";
 import { NumericTextInput } from "./numeric-text-input";
-import type { FigureSelection } from "./types";
+import { DOT_RADIUS_OPTIONS, STROKE_WIDTH_OPTIONS, type FigureSelection } from "./types";
+
+function SizePresetControl({
+    label,
+    options,
+    value,
+    defaultValue,
+    min,
+    max,
+    ariaLabel,
+    onChange,
+}: {
+    label: string;
+    options: ReadonlyArray<{ value: number; label: string }>;
+    value?: number;
+    defaultValue: number;
+    min: number;
+    max: number;
+    ariaLabel: string;
+    onChange: (next: number) => void;
+}) {
+    const current = value ?? defaultValue;
+    return (
+        <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">{label}</span>
+            <div className="inline-flex items-center rounded-md border bg-background p-0.5 gap-0.5">
+                {options.map((opt) => (
+                    <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onChange(opt.value)}
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-mono transition-colors ${
+                            Math.abs(current - opt.value) < 0.05
+                                ? "bg-secondary text-foreground font-semibold"
+                                : "text-muted-foreground hover:text-foreground"
+                        }`}
+                        title={opt.label}
+                    >
+                        {opt.value}
+                    </button>
+                ))}
+            </div>
+            <NumericTextInput
+                min={min}
+                max={max}
+                decimals={1}
+                value={current}
+                onValueChange={onChange}
+                aria-label={ariaLabel}
+                className="h-7 w-14 px-1.5 font-mono text-xs text-center"
+            />
+        </div>
+    );
+}
+
+function StrokeWidthControl({
+    value,
+    defaultValue = 2,
+    ariaLabel,
+    onChange,
+}: {
+    value?: number;
+    defaultValue?: number;
+    ariaLabel: string;
+    onChange: (next: number) => void;
+}) {
+    return (
+        <SizePresetControl
+            label="线宽"
+            options={STROKE_WIDTH_OPTIONS}
+            value={value}
+            defaultValue={defaultValue}
+            min={0.5}
+            max={8}
+            ariaLabel={ariaLabel}
+            onChange={onChange}
+        />
+    );
+}
 
 interface FigureElementEditorDialogProps {
     target: FigureSelection;
@@ -215,17 +298,25 @@ function FigureElementEditorBody({
 
     const updateAxes = (fields: Partial<FigureAxes>) => {
         if (!spec.axes) return;
-        onChange({ ...spec, axes: { ...spec.axes, ...fields } }, true);
+        onChange(updateAxesInSpec(spec, { ...spec.axes, ...fields }), true);
     };
 
-    const handleInsertSymbolToLabel = (snippet: string) => {
+    const handleInsertSymbolToLabel = (snippet: string, options?: FormulaInsertOptions) => {
         if (target.kind !== "label" || !activeLabel) return;
         const input = labelTextInputRef.current;
         const curText = activeLabel.text;
         if (input && typeof input.selectionStart === "number" && typeof input.selectionEnd === "number") {
             const start = input.selectionStart;
             const end = input.selectionEnd;
-            updateLabel({ text: curText.slice(0, start) + snippet + curText.slice(end) });
+            const selected = start < end ? curText.slice(start, end) : "";
+            const inserted =
+                selected.trim() && options?.wrapSelected ? options.wrapSelected(selected) : snippet;
+            updateLabel({ text: curText.slice(0, start) + inserted + curText.slice(end) });
+            const nextPos = start + inserted.length;
+            requestAnimationFrame(() => {
+                input.focus();
+                input.setSelectionRange(nextPos, nextPos);
+            });
         } else {
             updateLabel({ text: curText + snippet });
         }
@@ -310,6 +401,17 @@ function FigureElementEditorBody({
                             {activePoint.label !== "" ? "显示点名" : "隐藏点名"}
                         </Button>
                     </div>
+
+                    <SizePresetControl
+                        label="点大小"
+                        options={DOT_RADIUS_OPTIONS}
+                        value={activePoint.dotRadius}
+                        defaultValue={2.8}
+                        min={0.8}
+                        max={8}
+                        ariaLabel="点大小"
+                        onChange={(dotRadius) => updatePoint({ showDot: true, dotRadius })}
+                    />
                 </div>
             )}
 
@@ -369,19 +471,14 @@ function FigureElementEditorBody({
                         >
                             {activeSegment.arrow ? "↗ 有箭头" : "无箭头"}
                         </Button>
-                        <label className="flex items-center gap-1.5 ml-auto">
-                            <span className="text-[11px] text-muted-foreground">线宽</span>
-                            <NumericTextInput
-                                min={1}
-                                max={6}
-                                decimals={1}
-                                value={activeSegment.strokeWidth ?? 2}
-                                onValueChange={(strokeWidth) => updateSegment({ strokeWidth })}
-                                aria-label="线段线宽"
-                                className="h-8 w-16 font-mono text-xs"
-                            />
-                        </label>
                     </div>
+
+                    <StrokeWidthControl
+                        value={activeSegment.strokeWidth}
+                        defaultValue={2}
+                        ariaLabel="线段线宽"
+                        onChange={(strokeWidth) => updateSegment({ strokeWidth })}
+                    />
 
                     {segMetrics && (
                         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
@@ -519,6 +616,13 @@ function FigureElementEditorBody({
                             {activeCircle.fill === "light" ? "浅灰填充" : "无填充"}
                         </Button>
                     </div>
+
+                    <StrokeWidthControl
+                        value={activeCircle.strokeWidth}
+                        defaultValue={2}
+                        ariaLabel="圆线宽"
+                        onChange={(strokeWidth) => updateCircle({ strokeWidth })}
+                    />
                 </div>
             )}
 
@@ -627,6 +731,13 @@ function FigureElementEditorBody({
                             </Button>
                         )}
                     </div>
+
+                    <StrokeWidthControl
+                        value={activeArc.strokeWidth}
+                        defaultValue={activeArc.rightAngle ? 1.6 : 2}
+                        ariaLabel="圆弧线宽"
+                        onChange={(strokeWidth) => updateArc({ strokeWidth })}
+                    />
                 </div>
             )}
 
@@ -682,12 +793,18 @@ function FigureElementEditorBody({
                                         activeCurve.style ?? "solid"
                                     );
                                     if (!fit.ok || fit.curves.length === 0) return;
+                                    const groupId = activeCurve.groupId || createCurveGroupId();
+                                    const groupedFitCurves = fit.curves.map((cv) => ({
+                                        ...cv,
+                                        groupId,
+                                        formula: fit.formulaText,
+                                    }));
                                     const currentCurves = [...(spec.curves ?? [])];
-                                    currentCurves.splice(target.index, 1, ...fit.curves);
+                                    currentCurves.splice(target.index, 1, ...groupedFitCurves);
                                     const nextLabels =
                                         fit.suggestedLabel &&
                                         !spec.labels.some((l) => l.text === fit.suggestedLabel!.text)
-                                            ? [...spec.labels, fit.suggestedLabel]
+                                            ? [...spec.labels, { ...fit.suggestedLabel, groupId }]
                                             : spec.labels;
                                     onChange({ ...spec, curves: currentCurves, labels: nextLabels }, true);
                                     onClose();
@@ -698,6 +815,13 @@ function FigureElementEditorBody({
                             </Button>
                         )}
                     </div>
+
+                    <StrokeWidthControl
+                        value={activeCurve.strokeWidth}
+                        defaultValue={2}
+                        ariaLabel="曲线线宽"
+                        onChange={(strokeWidth) => updateCurve({ strokeWidth })}
+                    />
 
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
@@ -859,7 +983,7 @@ function FigureElementEditorBody({
                             size="sm"
                             onClick={() => {
                                 const nextAxes = createDefaultFigureAxes(width, height, "full");
-                                onChange({ ...spec, axes: nextAxes }, true);
+                                onChange(updateAxesInSpec(spec, nextAxes), true);
                             }}
                             className="h-7 text-xs gap-1"
                         >
@@ -872,7 +996,7 @@ function FigureElementEditorBody({
                             size="sm"
                             onClick={() => {
                                 const nextAxes = createDefaultFigureAxes(width, height, "first-quadrant");
-                                onChange({ ...spec, axes: nextAxes }, true);
+                                onChange(updateAxesInSpec(spec, nextAxes), true);
                             }}
                             className="h-7 text-xs"
                         >

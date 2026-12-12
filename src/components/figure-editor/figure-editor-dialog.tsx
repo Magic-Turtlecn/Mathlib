@@ -40,6 +40,7 @@ export function FigureEditorDialog({
     onSave,
 }: FigureEditorDialogProps) {
     const [isNewDrawing] = useState<boolean>(() => !initialSpec && !initialSvg);
+    const [hasManualScale, setHasManualScale] = useState(false);
     const [draftSpec, setDraftSpec] = useState<FigureSpec>(() => {
         if (initialSpec) return initialSpec;
         if (initialSvg) {
@@ -54,8 +55,8 @@ export function FigureEditorDialog({
         setSaving(true);
         try {
             const normalizedSpec = normalizeFigureSpecBounds(draftSpec, {
-                tight: isNewDrawing,
-                rescale: true,
+                tight: isNewDrawing && !hasManualScale,
+                rescale: !hasManualScale,
             });
             const serialized = serializeFigureSpecToSvg(normalizedSpec);
             const hasAnyElement =
@@ -90,7 +91,12 @@ export function FigureEditorDialog({
                 </DialogHeader>
 
                 <div className="flex-1 min-h-0 flex flex-col p-3 sm:p-4">
-                    <FigureSpecEditor value={draftSpec} onChange={setDraftSpec} fillHeight />
+                    <FigureSpecEditor
+                        value={draftSpec}
+                        onChange={setDraftSpec}
+                        onScaleApplied={() => setHasManualScale(true)}
+                        fillHeight
+                    />
                 </div>
 
                 <DialogFooter className="px-6 py-3 border-t bg-muted/20 flex-shrink-0">

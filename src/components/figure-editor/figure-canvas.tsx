@@ -22,17 +22,33 @@ import {
 } from "@/lib/figure-spec";
 import { fitParabolaFromCanvasPoints } from "@/lib/figure-function-plot";
 import { computeSmartSnap, type SnapResult } from "./figure-snap";
-import type { CurveDrawMode, FigureSelection, FigureTool } from "./types";
+import {
+    createCurveGroupId,
+    moveSelectionsInSpec,
+    updateAxesInSpec,
+} from "./figure-spec-mutations";
+import {
+    hasFigureSelection,
+    isSameFigureSelection,
+    type CurveDrawMode,
+    type FigureSelection,
+    type FigureSelectionItem,
+    type FigureTool,
+} from "./types";
 
 interface FigureCanvasProps {
     spec: FigureSpec;
     tool: FigureTool;
     toolSession?: number;
     segmentStyle: "solid" | "dashed";
+    strokeWidth?: number;
+    dotRadius?: number;
     curveMode?: CurveDrawMode;
     autoLabelCurve?: boolean;
     showGrid: boolean;
     snapToGrid: boolean;
+    snapToAxesGrid?: boolean;
+    boxSelectMode?: boolean;
     gridStep?: number;
     zoom?: number;
     panOffset?: { x: number; y: number };
@@ -40,14 +56,24 @@ interface FigureCanvasProps {
     fillHeight?: boolean;
     onZoomChange?: (nextZoom: number) => void;
     onPanChange?: (nextPan: { x: number; y: number }) => void;
-    selection: FigureSelection;
-    onSelect: (sel: FigureSelection) => void;
-    onEditElement?: (sel: NonNullable<FigureSelection>) => void;
+    selection?: FigureSelection;
+    selections?: FigureSelectionItem[];
+    onSelect?: (sel: FigureSelection) => void;
+    onSelectionsChange?: (sels: FigureSelectionItem[]) => void;
+    onEditElement?: (sel: FigureSelectionItem) => void;
     onChange: (next: FigureSpec, recordUndo?: boolean) => void;
 }
 
 type DragState =
     | { kind: "point"; index: number; recorded: boolean }
+    | {
+          kind: "segment-endpoint";
+          segmentIndex: number;
+          pointId: string;
+          fixedPoint: { x: number; y: number };
+          unitDir: { ux: number; uy: number } | null;
+          recorded: boolean;
+      }
     | {
           kind: "point-label";
           index: number;
@@ -58,17 +84,31 @@ type DragState =
       }
     | { kind: "label"; index: number; recorded: boolean }
     | { kind: "curve-point"; curveIndex: number; pointIndex: number; recorded: boolean }
-    | { kind: "axes-origin"; recorded: boolean }
+    | { kind: "axes-origin"; snapshot: FigureSpec; recorded: boolean }
     | {
           kind: "axes-range";
           edge: "xMin" | "xMax" | "yMin" | "yMax";
           startRaw: { x: number; y: number };
           startValue: number;
+          snapshot: FigureSpec;
           recorded: boolean;
       }
     | {
           kind: "axes-scale";
+          snapshot: FigureSpec;
           recorded: boolean;
+      }
+    | {
+          kind: "multi-drag";
+          startRaw: { x: number; y: number };
+          snapshot: FigureSpec;
+          recorded: boolean;
+      }
+    | {
+          kind: "marquee";
+          startRaw: { x: number; y: number };
+          currentRaw: { x: number; y: number };
+          additive: boolean;
       }
     | {
           kind: "canvas";
@@ -94,6 +134,33 @@ export const DEFAULT_GRID_STEP = 20;
 
 function round1(val: number): number {
     return Math.round(val * 10) / 10;
+}
+
+function segmentIntersectsBox(
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number
+): boolean {
+    const inside = (x: number, y: number) =>
+        x >= minX && x <= maxX && y >= minY && y <= maxY;
+    if (inside(p1.x, p1.y) || inside(p2.x, p2.y)) return true;
+    const segMinX = Math.min(p1.x, p2.x);
+    const segMaxX = Math.max(p1.x, p2.x);
+    const segMinY = Math.min(p1.y, p2.y);
+    const segMaxY = Math.max(p1.y, p2.y);
+    if (segMaxX < minX || segMinX > maxX || segMaxY < minY || segMinY > maxY) {
+        return false;
+    }
+    // 采样检测线段是否穿过框内
+    const steps = 8;
+    for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        if (inside(p1.x + (p2.x - p1.x) * t, p1.y + (p2.y - p1.y) * t)) return true;
+    }
+    return false;
 }
 
 /**
@@ -195,10 +262,14 @@ export function FigureCanvas({
     tool,
     toolSession = 0,
     segmentStyle,
+    strokeWidth = 2,
+    dotRadius = 2.8,
     curveMode = "smooth",
     autoLabelCurve = true,
     showGrid,
     snapToGrid,
+    snapToAxesGrid = true,
+    boxSelectMode = false,
     gridStep = DEFAULT_GRID_STEP,
     zoom = 1,
     panOffset,
@@ -207,10 +278,52 @@ export function FigureCanvas({
     onZoomChange,
     onPanChange,
     selection,
+    selections,
     onSelect,
+    onSelectionsChange,
     onEditElement,
     onChange,
 }: FigureCanvasProps) {
+    const selectedList: FigureSelectionItem[] = useMemo(
+        () => selections ?? (selection ? [selection] : []),
+        [selections, selection]
+    );
+
+    const setSelections = useCallback(
+        (next: FigureSelectionItem[]) => {
+            if (onSelectionsChange) {
+                onSelectionsChange(next);
+            } else if (onSelect) {
+                onSelect(next[next.length - 1] ?? null);
+            }
+        },
+        [onSelectionsChange, onSelect]
+    );
+
+    const isItemSelected = useCallback(
+        (item: FigureSelectionItem) => hasFigureSelection(selectedList, item),
+        [selectedList]
+    );
+
+    const selectFromPointer = useCallback(
+        (item: FigureSelectionItem, e: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
+            const additive = Boolean(e.shiftKey || e.ctrlKey || e.metaKey || boxSelectMode);
+            if (additive) {
+                if (hasFigureSelection(selectedList, item)) {
+                    setSelections(selectedList.filter((x) => !isSameFigureSelection(x, item)));
+                } else {
+                    setSelections([...selectedList, item]);
+                }
+                return { toggled: true, keepMulti: false };
+            }
+            if (selectedList.length > 1 && hasFigureSelection(selectedList, item)) {
+                return { toggled: false, keepMulti: true };
+            }
+            setSelections([item]);
+            return { toggled: false, keepMulti: false };
+        },
+        [boxSelectMode, selectedList, setSelections]
+    );
     const svgRef = useRef<SVGSVGElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const dragRecordedRef = useRef(false);
@@ -467,16 +580,55 @@ export function FigureCanvas({
                 excludePointId = pendingCircleCenter;
             } else if (dragging?.kind === "point") {
                 excludePointId = spec.points[dragging.index]?.id;
+            } else if (dragging?.kind === "segment-endpoint") {
+                originPoint = dragging.fixedPoint;
+                excludePointId = dragging.pointId;
             }
 
-            const snap = computeSmartSnap(raw, spec, pointMap, {
+            let snap = computeSmartSnap(raw, spec, pointMap, {
                 snapToGrid,
+                snapToAxesGrid,
                 gridStep,
                 excludePointId,
                 originPoint,
                 minOriginDistance: 3.5 * hitScale,
                 snapScale: hitScale,
             });
+
+            if (dragging?.kind === "segment-endpoint") {
+                const { fixedPoint, unitDir } = dragging;
+                const vx = raw.x - fixedPoint.x;
+                const vy = raw.y - fixedPoint.y;
+                const dist = Math.hypot(vx, vy);
+                if (
+                    unitDir &&
+                    dist >= 6 &&
+                    snap.kind !== "vertex" &&
+                    snap.kind !== "perp-foot" &&
+                    snap.kind !== "midpoint" &&
+                    snap.kind !== "horizontal" &&
+                    snap.kind !== "vertical"
+                ) {
+                    const proj = vx * unitDir.ux + vy * unitDir.uy;
+                    if (proj >= 4) {
+                        const angleErr = Math.acos(Math.min(1, proj / dist));
+                        if (angleErr <= (8 * Math.PI) / 180) {
+                            const sx = round1(fixedPoint.x + proj * unitDir.ux);
+                            const sy = round1(fixedPoint.y + proj * unitDir.uy);
+                            snap = {
+                                x: sx,
+                                y: sy,
+                                kind: "parallel-ray",
+                                label: `沿原方向 · 长度 ${Math.round(proj)}px`,
+                            };
+                        }
+                    }
+                }
+                if (!snap.label || snap.kind === "free") {
+                    const segLen = Math.round(Math.hypot(snap.x - fixedPoint.x, snap.y - fixedPoint.y));
+                    snap = { ...snap, label: `长度 ${segLen}px` };
+                }
+            }
             return { raw, snap };
         },
         [
@@ -488,6 +640,7 @@ export function FigureCanvas({
             spec,
             pointMap,
             snapToGrid,
+            snapToAxesGrid,
             gridStep,
             hitScale,
         ]
@@ -511,13 +664,20 @@ export function FigureCanvas({
                 return;
             }
             const existingCurves = spec.curves ?? [];
-            const nextCurves = [...existingCurves, ...fit.curves];
+            const groupId = createCurveGroupId();
+            const styledFitCurves = fit.curves.map((cv) => ({
+                ...cv,
+                groupId,
+                formula: fit.formulaText,
+                ...(strokeWidth !== 2 ? { strokeWidth } : {}),
+            }));
+            const nextCurves = [...existingCurves, ...styledFitCurves];
             const nextLabels =
                 autoLabelCurve && fit.suggestedLabel
-                    ? [...spec.labels, fit.suggestedLabel]
+                    ? [...spec.labels, { ...fit.suggestedLabel, groupId }]
                     : spec.labels;
             onChange({ ...spec, curves: nextCurves, labels: nextLabels }, true);
-            onSelect({ kind: "curve", index: existingCurves.length });
+            setSelections([{ kind: "curve", index: existingCurves.length }]);
             setPendingCurvePoints([]);
             return;
         }
@@ -532,19 +692,21 @@ export function FigureCanvas({
                 points: pendingCurvePoints,
                 mode: "smooth" as const,
                 style: segmentStyle,
+                ...(strokeWidth !== 2 ? { strokeWidth } : {}),
             },
         ];
         onChange({ ...spec, curves: nextCurves }, true);
-        onSelect({ kind: "curve", index: nextCurves.length - 1 });
+        setSelections([{ kind: "curve", index: nextCurves.length - 1 }]);
         setPendingCurvePoints([]);
     }, [
         isParabolaMode,
         pendingCurvePoints,
         spec,
         segmentStyle,
+        strokeWidth,
         autoLabelCurve,
         onChange,
-        onSelect,
+        setSelections,
         setPendingCurvePoints,
         setCurveFeedback,
     ]);
@@ -581,7 +743,7 @@ export function FigureCanvas({
             if (!pendingAngleFirst) {
                 setPendingAngleFirst({ index: segIdx, clickPoint: raw });
                 setAngleFeedback(null);
-                onSelect({ kind: "segment", index: segIdx });
+                setSelections([{ kind: "segment", index: segIdx }]);
                 return;
             }
 
@@ -651,14 +813,14 @@ export function FigureCanvas({
             const nextLabels =
                 result.label && !hasSameLabel ? [...spec.labels, result.label] : spec.labels;
             onChange({ ...spec, arcs: nextArcs, labels: nextLabels }, true);
-            onSelect({ kind: "arc", index: selectedArcIdx });
+            setSelections([{ kind: "arc", index: selectedArcIdx }]);
             setAngleFeedback(
                 result.isRightAngle
                     ? "已自动标注直角 ┐ (90°)"
                     : `已自动标注 ${result.label?.text ?? `${result.angleDeg}°`}`
             );
         },
-        [tool, toRawSvgCoords, pendingAngleFirst, spec, pointMap, width, height, onChange, onSelect, setPendingAngleFirst, setAngleFeedback]
+        [tool, toRawSvgCoords, pendingAngleFirst, spec, pointMap, width, height, onChange, setSelections, setPendingAngleFirst, setAngleFeedback]
     );
 
     const findNearestPointIndex = useCallback(
@@ -700,9 +862,18 @@ export function FigureCanvas({
 
         if (tool === "add-point") {
             const id = getNextPointId(spec.points);
-            const nextPoints = [...spec.points, { id, x: pos.x, y: pos.y, showDot: true }];
+            const nextPoints = [
+                ...spec.points,
+                {
+                    id,
+                    x: pos.x,
+                    y: pos.y,
+                    showDot: true,
+                    ...(Math.abs(dotRadius - 2.8) > 0.05 ? { dotRadius } : {}),
+                },
+            ];
             onChange({ ...spec, points: nextPoints }, true);
-            onSelect({ kind: "point", index: nextPoints.length - 1 });
+            setSelections([{ kind: "point", index: nextPoints.length - 1 }]);
             return;
         }
 
@@ -710,7 +881,7 @@ export function FigureCanvas({
             const step = spec.axes?.step ?? 20;
             if (spec.axes) {
                 const nextAxes = { ...spec.axes, originX: pos.x, originY: pos.y };
-                onChange({ ...spec, axes: nextAxes }, true);
+                onChange(updateAxesInSpec(spec, nextAxes), true);
             } else {
                 const base = createDefaultFigureAxes(width, height, "full");
                 const xMin = -Math.max(4, Math.min(8, Math.floor((pos.x - activeViewBox.x - 24) / step)));
@@ -725,7 +896,7 @@ export function FigureCanvas({
                     true
                 );
             }
-            onSelect({ kind: "axes" });
+            setSelections([{ kind: "axes" }]);
             return;
         }
 
@@ -733,7 +904,7 @@ export function FigureCanvas({
             const nextLabels = [...spec.labels, { text: "标注", x: pos.x, y: pos.y, fontSize: 14 }];
             onChange({ ...spec, labels: nextLabels }, true);
             const newIdx = nextLabels.length - 1;
-            onSelect({ kind: "label", index: newIdx });
+            setSelections([{ kind: "label", index: newIdx }]);
             onEditElement?.({ kind: "label", index: newIdx });
             return;
         }
@@ -780,10 +951,15 @@ export function FigureCanvas({
             } else {
                 const nextSegments = [
                     ...spec.segments,
-                    { from: pendingSegmentFrom, to: targetId, style: segmentStyle },
+                    {
+                        from: pendingSegmentFrom,
+                        to: targetId,
+                        style: segmentStyle,
+                        ...(strokeWidth !== 2 ? { strokeWidth } : {}),
+                    },
                 ];
                 onChange({ ...spec, points: nextPoints, segments: nextSegments }, true);
-                onSelect({ kind: "segment", index: nextSegments.length - 1 });
+                setSelections([{ kind: "segment", index: nextSegments.length - 1 }]);
                 setPendingSegmentFrom(null);
             }
             return;
@@ -800,7 +976,16 @@ export function FigureCanvas({
                     centerId = spec.points.some((p) => p.id === "O")
                         ? getNextPointId(spec.points)
                         : "O";
-                    nextPoints = [...spec.points, { id: centerId, x: pos.x, y: pos.y, showDot: true }];
+                    nextPoints = [
+                        ...spec.points,
+                        {
+                            id: centerId,
+                            x: pos.x,
+                            y: pos.y,
+                            showDot: true,
+                            ...(Math.abs(dotRadius - 2.8) > 0.05 ? { dotRadius } : {}),
+                        },
+                    ];
                     onChange({ ...spec, points: nextPoints }, true);
                 }
                 setPendingCircleCenter(centerId);
@@ -810,10 +995,15 @@ export function FigureCanvas({
                     const radius = Math.max(6, round1(Math.hypot(pos.x - centerPt.x, pos.y - centerPt.y)));
                     const nextCircles = [
                         ...spec.circles,
-                        { center: pendingCircleCenter, r: radius, style: segmentStyle },
+                        {
+                            center: pendingCircleCenter,
+                            r: radius,
+                            style: segmentStyle,
+                            ...(strokeWidth !== 2 ? { strokeWidth } : {}),
+                        },
                     ];
                     onChange({ ...spec, circles: nextCircles }, true);
-                    onSelect({ kind: "circle", index: nextCircles.length - 1 });
+                    setSelections([{ kind: "circle", index: nextCircles.length - 1 }]);
                 }
                 setPendingCircleCenter(null);
             }
@@ -821,8 +1011,17 @@ export function FigureCanvas({
         }
 
         if (tool === "select") {
+            if (e.shiftKey || boxSelectMode) {
+                setDragging({
+                    kind: "marquee",
+                    startRaw: raw,
+                    currentRaw: raw,
+                    additive: Boolean(e.ctrlKey || e.metaKey),
+                });
+                return;
+            }
             const container = scrollContainerRef.current;
-            onSelect(null);
+            setSelections([]);
             dragRecordedRef.current = false;
             setDragging({
                 kind: "canvas",
@@ -839,8 +1038,18 @@ export function FigureCanvas({
     const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (tool !== "select" || e.button !== 0) return;
         if (e.target !== scrollContainerRef.current) return;
+        if (e.shiftKey || boxSelectMode) {
+            const raw = toRawSvgCoords(e.clientX, e.clientY);
+            setDragging({
+                kind: "marquee",
+                startRaw: raw,
+                currentRaw: raw,
+                additive: Boolean(e.ctrlKey || e.metaKey),
+            });
+            return;
+        }
         const container = scrollContainerRef.current;
-        onSelect(null);
+        setSelections([]);
         dragRecordedRef.current = false;
         setDragging({
             kind: "canvas",
@@ -914,6 +1123,28 @@ export function FigureCanvas({
 
             if (tool !== "select") return;
 
+            if (dragging.kind === "marquee") {
+                const raw = toRawSvgCoords(clientX, clientY);
+                setDragging({ ...dragging, currentRaw: raw });
+                return;
+            }
+
+            if (dragging.kind === "multi-drag") {
+                const raw = toRawSvgCoords(clientX, clientY);
+                const dx = round1(raw.x - dragging.startRaw.x);
+                const dy = round1(raw.y - dragging.startRaw.y);
+                const shouldRecord = !dragRecordedRef.current;
+                if (shouldRecord) dragRecordedRef.current = true;
+                onChange(
+                    moveSelectionsInSpec(dragging.snapshot, selectedList, dx, dy),
+                    shouldRecord
+                );
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+                return;
+            }
+
             if (dragging.kind === "point-label") {
                 const raw = toRawSvgCoords(clientX, clientY);
                 const targetPt = spec.points[dragging.index];
@@ -934,9 +1165,10 @@ export function FigureCanvas({
                 return;
             }
 
-            if (dragging.kind === "axes-range" && spec.axes) {
+            if (dragging.kind === "axes-range" && dragging.snapshot.axes) {
+                const baseAxes = dragging.snapshot.axes;
                 const raw = toRawSvgCoords(clientX, clientY);
-                const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
+                const step = Math.max(8, Math.min(80, baseAxes.step ?? 20));
                 const shouldRecord = !dragRecordedRef.current;
                 let nextVal = dragging.startValue;
                 if (dragging.edge === "xMin") {
@@ -948,12 +1180,10 @@ export function FigureCanvas({
                 } else if (dragging.edge === "yMax") {
                     nextVal = Math.max(1, dragging.startValue + Math.round((dragging.startRaw.y - raw.y) / step));
                 }
-                if (nextVal !== spec.axes[dragging.edge]) {
+                if (!spec.axes || nextVal !== spec.axes[dragging.edge]) {
                     if (shouldRecord) dragRecordedRef.current = true;
-                    onChange(
-                        { ...spec, axes: { ...spec.axes, [dragging.edge]: nextVal } },
-                        shouldRecord
-                    );
+                    const nextAxes = { ...baseAxes, [dragging.edge]: nextVal };
+                    onChange(updateAxesInSpec(dragging.snapshot, nextAxes), shouldRecord);
                 }
                 if (!dragging.recorded) {
                     setDragging({ ...dragging, recorded: true });
@@ -961,17 +1191,19 @@ export function FigureCanvas({
                 return;
             }
 
-            if (dragging.kind === "axes-scale" && spec.axes) {
+            if (dragging.kind === "axes-scale" && dragging.snapshot.axes) {
+                const baseAxes = dragging.snapshot.axes;
                 const raw = toRawSvgCoords(clientX, clientY);
-                const xMax = Math.max(1, Math.round(spec.axes.xMax));
-                const yMax = Math.max(1, Math.round(spec.axes.yMax));
-                const stepX = (raw.x - spec.axes.originX) / xMax;
-                const stepY = (spec.axes.originY - raw.y) / yMax;
+                const xMax = Math.max(1, Math.round(baseAxes.xMax));
+                const yMax = Math.max(1, Math.round(baseAxes.yMax));
+                const stepX = (raw.x - baseAxes.originX) / xMax;
+                const stepY = (baseAxes.originY - raw.y) / yMax;
                 const nextStep = Math.max(8, Math.min(80, Math.round((stepX + stepY) / 2)));
                 const shouldRecord = !dragRecordedRef.current;
-                if (nextStep !== (spec.axes.step ?? 20)) {
+                if (!spec.axes || nextStep !== (spec.axes.step ?? 20)) {
                     if (shouldRecord) dragRecordedRef.current = true;
-                    onChange({ ...spec, axes: { ...spec.axes, step: nextStep } }, shouldRecord);
+                    const nextAxes = { ...baseAxes, step: nextStep };
+                    onChange(updateAxesInSpec(dragging.snapshot, nextAxes), shouldRecord);
                 }
                 if (!dragging.recorded) {
                     setDragging({ ...dragging, recorded: true });
@@ -987,6 +1219,17 @@ export function FigureCanvas({
             if (dragging.kind === "point") {
                 const nextPoints = spec.points.map((pt, idx) =>
                     idx === dragging.index ? { ...pt, x: pos.x, y: pos.y } : pt
+                );
+                onChange({ ...spec, points: nextPoints }, shouldRecord);
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+            } else if (dragging.kind === "segment-endpoint") {
+                if (Math.hypot(pos.x - dragging.fixedPoint.x, pos.y - dragging.fixedPoint.y) < 4) {
+                    return;
+                }
+                const nextPoints = spec.points.map((pt) =>
+                    pt.id === dragging.pointId ? { ...pt, x: pos.x, y: pos.y } : pt
                 );
                 onChange({ ...spec, points: nextPoints }, shouldRecord);
                 if (!dragging.recorded) {
@@ -1012,22 +1255,22 @@ export function FigureCanvas({
                 if (!dragging.recorded) {
                     setDragging({ ...dragging, recorded: true });
                 }
-            } else if (dragging.kind === "axes-origin" && spec.axes) {
-                onChange(
-                    { ...spec, axes: { ...spec.axes, originX: pos.x, originY: pos.y } },
-                    shouldRecord
-                );
+            } else if (dragging.kind === "axes-origin" && dragging.snapshot.axes) {
+                const nextAxes = { ...dragging.snapshot.axes, originX: pos.x, originY: pos.y };
+                onChange(updateAxesInSpec(dragging.snapshot, nextAxes), shouldRecord);
                 if (!dragging.recorded) {
                     setDragging({ ...dragging, recorded: true });
                 }
             }
         },
-        [dragging, tool, hasViewport, width, height, setPan, toRawSvgCoords, spec, onChange, computePosAndSnap]
+        [dragging, tool, hasViewport, width, height, setPan, toRawSvgCoords, spec, selectedList, onChange, computePosAndSnap]
     );
 
     const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
         if (
             dragging?.kind === "canvas" ||
+            dragging?.kind === "marquee" ||
+            dragging?.kind === "multi-drag" ||
             dragging?.kind === "point-label" ||
             dragging?.kind === "axes-range" ||
             dragging?.kind === "axes-scale"
@@ -1048,9 +1291,99 @@ export function FigureCanvas({
     };
 
     const stopDragging = useCallback(() => {
+        if (dragging?.kind === "marquee") {
+            const minX = Math.min(dragging.startRaw.x, dragging.currentRaw.x);
+            const maxX = Math.max(dragging.startRaw.x, dragging.currentRaw.x);
+            const minY = Math.min(dragging.startRaw.y, dragging.currentRaw.y);
+            const maxY = Math.max(dragging.startRaw.y, dragging.currentRaw.y);
+            if (maxX - minX < 3 && maxY - minY < 3) {
+                if (!dragging.additive) {
+                    setSelections([]);
+                }
+            } else {
+                const hits: FigureSelectionItem[] = [];
+                spec.points.forEach((pt, idx) => {
+                    if (pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY) {
+                        hits.push({ kind: "point", index: idx });
+                    }
+                });
+                spec.segments.forEach((seg, idx) => {
+                    const p1 = pointMap.get(seg.from);
+                    const p2 = pointMap.get(seg.to);
+                    if (p1 && p2 && segmentIntersectsBox(p1, p2, minX, minY, maxX, maxY)) {
+                        hits.push({ kind: "segment", index: idx });
+                    }
+                });
+                spec.circles.forEach((c, idx) => {
+                    const center = resolveCircleCenter(c, pointMap);
+                    if (!center) return;
+                    const r = resolveCircleRadius(c, center, pointMap);
+                    if (!r) return;
+                    const nearX = Math.max(minX, Math.min(center.x, maxX));
+                    const nearY = Math.max(minY, Math.min(center.y, maxY));
+                    const minDist = Math.hypot(center.x - nearX, center.y - nearY);
+                    const farX = Math.abs(center.x - minX) > Math.abs(center.x - maxX) ? minX : maxX;
+                    const farY = Math.abs(center.y - minY) > Math.abs(center.y - maxY) ? minY : maxY;
+                    const maxDist = Math.hypot(center.x - farX, center.y - farY);
+                    if (minDist <= r + 4 && maxDist >= r - 4) {
+                        hits.push({ kind: "circle", index: idx });
+                    }
+                });
+                spec.arcs.forEach((a, idx) => {
+                    const center = resolveCircleCenter(a, pointMap);
+                    if (!center) return;
+                    const r = resolveCircleRadius(a, center, pointMap);
+                    if (!r) return;
+                    if (
+                        center.x + r >= minX &&
+                        center.x - r <= maxX &&
+                        center.y + r >= minY &&
+                        center.y - r <= maxY
+                    ) {
+                        hits.push({ kind: "arc", index: idx });
+                    }
+                });
+                (spec.curves ?? []).forEach((cv, idx) => {
+                    if (cv.points.some((p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY)) {
+                        hits.push({ kind: "curve", index: idx });
+                    }
+                });
+                spec.labels.forEach((lbl, idx) => {
+                    if (
+                        lbl.x >= minX - 10 &&
+                        lbl.x <= maxX + 10 &&
+                        lbl.y >= minY - 12 &&
+                        lbl.y <= maxY + 6
+                    ) {
+                        hits.push({ kind: "label", index: idx });
+                    }
+                });
+                if (
+                    spec.axes &&
+                    spec.axes.originX >= minX &&
+                    spec.axes.originX <= maxX &&
+                    spec.axes.originY >= minY &&
+                    spec.axes.originY <= maxY
+                ) {
+                    hits.push({ kind: "axes" });
+                }
+
+                if (dragging.additive) {
+                    const merged = [...selectedList];
+                    for (const h of hits) {
+                        if (!hasFigureSelection(merged, h)) {
+                            merged.push(h);
+                        }
+                    }
+                    setSelections(merged);
+                } else {
+                    setSelections(hits);
+                }
+            }
+        }
         dragRecordedRef.current = false;
         setDragging(null);
-    }, []);
+    }, [dragging, pointMap, selectedList, setSelections, spec]);
 
     useEffect(() => {
         if (!dragging) return;
@@ -1341,12 +1674,12 @@ export function FigureCanvas({
                                 onPointerDown={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
-                                    onSelect({ kind: "axes" });
+                                    selectFromPointer({ kind: "axes" }, e);
                                 }}
                                 onDoubleClick={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
-                                    onSelect({ kind: "axes" });
+                                    setSelections([{ kind: "axes" }]);
                                     onEditElement?.({ kind: "axes" });
                                 }}
                             />
@@ -1355,7 +1688,7 @@ export function FigureCanvas({
                                 y1={axesPrimitives.xAxis.y1}
                                 x2={axesPrimitives.xAxis.x2}
                                 y2={axesPrimitives.xAxis.y2}
-                                stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
+                                stroke={isItemSelected({ kind: "axes" }) ? "#059669" : "#000000"}
                                 strokeWidth={1.6}
                                 markerEnd="url(#editor-arrow)"
                                 className="pointer-events-none"
@@ -1372,12 +1705,12 @@ export function FigureCanvas({
                                 onPointerDown={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
-                                    onSelect({ kind: "axes" });
+                                    selectFromPointer({ kind: "axes" }, e);
                                 }}
                                 onDoubleClick={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
-                                    onSelect({ kind: "axes" });
+                                    setSelections([{ kind: "axes" }]);
                                     onEditElement?.({ kind: "axes" });
                                 }}
                             />
@@ -1386,7 +1719,7 @@ export function FigureCanvas({
                                 y1={axesPrimitives.yAxis.y1}
                                 x2={axesPrimitives.yAxis.x2}
                                 y2={axesPrimitives.yAxis.y2}
-                                stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
+                                stroke={isItemSelected({ kind: "axes" }) ? "#059669" : "#000000"}
                                 strokeWidth={1.6}
                                 markerEnd="url(#editor-arrow)"
                                 className="pointer-events-none"
@@ -1445,12 +1778,22 @@ export function FigureCanvas({
                                         onPointerDown={(e) => {
                                             e.stopPropagation();
                                             dragRecordedRef.current = false;
-                                            onSelect({ kind: "axes" });
-                                            setDragging({ kind: "axes-origin", recorded: false });
+                                            const res = selectFromPointer({ kind: "axes" }, e);
+                                            if (res.toggled) return;
+                                            if (res.keepMulti) {
+                                                setDragging({
+                                                    kind: "multi-drag",
+                                                    startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                    snapshot: spec,
+                                                    recorded: false,
+                                                });
+                                                return;
+                                            }
+                                            setDragging({ kind: "axes-origin", snapshot: spec, recorded: false });
                                         }}
                                         onDoubleClick={(e) => {
                                             e.stopPropagation();
-                                            onSelect({ kind: "axes" });
+                                            setSelections([{ kind: "axes" }]);
                                             onEditElement?.({ kind: "axes" });
                                         }}
                                     >
@@ -1508,12 +1851,13 @@ export function FigureCanvas({
                                                 e.stopPropagation();
                                                 dragRecordedRef.current = false;
                                                 const raw = toRawSvgCoords(e.clientX, e.clientY);
-                                                onSelect({ kind: "axes" });
+                                                setSelections([{ kind: "axes" }]);
                                                 setDragging({
                                                     kind: "axes-range",
                                                     edge: handle.edge,
                                                     startRaw: raw,
                                                     startValue: spec.axes[handle.edge],
+                                                    snapshot: spec,
                                                     recorded: false,
                                                 });
                                             }}
@@ -1523,7 +1867,7 @@ export function FigureCanvas({
                                     ))}
 
                                     {/* 选中坐标系时在右上角提供单位步长（整体大小）缩放手柄 */}
-                                    {selection?.kind === "axes" && (
+                                    {isItemSelected({ kind: "axes" }) && (
                                         <rect
                                             x={
                                                 spec.axes.originX +
@@ -1548,7 +1892,7 @@ export function FigureCanvas({
                                             onPointerDown={(e) => {
                                                 e.stopPropagation();
                                                 dragRecordedRef.current = false;
-                                                setDragging({ kind: "axes-scale", recorded: false });
+                                                setDragging({ kind: "axes-scale", snapshot: spec, recorded: false });
                                             }}
                                         >
                                             <title>斜向拖拽缩放坐标系单位刻度大小 (step)</title>
@@ -1560,7 +1904,11 @@ export function FigureCanvas({
                     )}
 
                     {/* 智能吸附高亮提示与平行/垂直参考线 */}
-                    {hoverCoord && (snapToGrid || (hoverSnap && hoverSnap.kind !== "free")) && (
+                    {hoverCoord &&
+                        (snapToGrid ||
+                            (hoverSnap &&
+                                hoverSnap.kind !== "free" &&
+                                (hoverSnap.kind !== "axes-grid" || snapToAxesGrid))) && (
                         <g className="pointer-events-none">
                             {hoverSnap?.lineGuide && (
                                 <>
@@ -1626,7 +1974,8 @@ export function FigureCanvas({
                         if (!center) return null;
                         const r = resolveCircleRadius(c, center, pointMap);
                         if (!r) return null;
-                        const isSelected = selection?.kind === "circle" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "circle", index: idx });
+                        const baseSw = c.strokeWidth || 2;
                         return (
                             <g key={`circle-${idx}`}>
                                 <circle
@@ -1635,7 +1984,7 @@ export function FigureCanvas({
                                     r={r}
                                     fill={c.fill === "light" ? "rgba(0,0,0,0.06)" : "none"}
                                     stroke={isSelected ? "#059669" : "#000000"}
-                                    strokeWidth={isSelected ? 2.8 : 2}
+                                    strokeWidth={isSelected ? Math.max(2.8, baseSw + 0.8) : baseSw}
                                     strokeDasharray={c.style === "dashed" ? "5,4" : undefined}
                                     className="pointer-events-none"
                                 />
@@ -1651,12 +2000,20 @@ export function FigureCanvas({
                                     onPointerDown={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "circle", index: idx });
+                                        const res = selectFromPointer({ kind: "circle", index: idx }, e);
+                                        if (res.keepMulti) {
+                                            setDragging({
+                                                kind: "multi-drag",
+                                                startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                snapshot: spec,
+                                                recorded: false,
+                                            });
+                                        }
                                     }}
                                     onDoubleClick={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "circle", index: idx });
+                                        setSelections([{ kind: "circle", index: idx }]);
                                         onEditElement?.({ kind: "circle", index: idx });
                                     }}
                                 />
@@ -1674,14 +2031,15 @@ export function FigureCanvas({
                             ? buildRightAnglePathD(center.x, center.y, r, a.startAngle, a.endAngle)
                             : buildArcPathD(center.x, center.y, r, a.startAngle, a.endAngle);
                         if (!d) return null;
-                        const isSelected = selection?.kind === "arc" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "arc", index: idx });
+                        const baseSw = a.strokeWidth || (a.rightAngle ? 1.6 : 2);
                         return (
                             <g key={`arc-${idx}`}>
                                 <path
                                     d={d}
                                     fill="none"
                                     stroke={isSelected ? "#059669" : "#000000"}
-                                    strokeWidth={isSelected ? 2.6 : a.rightAngle ? 1.6 : 2}
+                                    strokeWidth={isSelected ? Math.max(2.6, baseSw + 0.8) : baseSw}
                                     strokeLinecap={a.rightAngle ? "square" : "round"}
                                     strokeDasharray={!a.rightAngle && a.style === "dashed" ? "5,4" : undefined}
                                     className="pointer-events-none"
@@ -1696,12 +2054,20 @@ export function FigureCanvas({
                                     onPointerDown={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "arc", index: idx });
+                                        const res = selectFromPointer({ kind: "arc", index: idx }, e);
+                                        if (res.keepMulti) {
+                                            setDragging({
+                                                kind: "multi-drag",
+                                                startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                snapshot: spec,
+                                                recorded: false,
+                                            });
+                                        }
                                     }}
                                     onDoubleClick={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "arc", index: idx });
+                                        setSelections([{ kind: "arc", index: idx }]);
                                         onEditElement?.({ kind: "arc", index: idx });
                                     }}
                                 />
@@ -1713,7 +2079,8 @@ export function FigureCanvas({
                     {(spec.curves ?? []).map((cv, idx) => {
                         const d = buildCurvePathD(cv);
                         if (!d) return null;
-                        const isSelected = selection?.kind === "curve" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "curve", index: idx });
+                        const baseSw = cv.strokeWidth || 2;
                         return (
                             <g key={`curve-${idx}`}>
                                 <path
@@ -1726,12 +2093,20 @@ export function FigureCanvas({
                                     onPointerDown={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "curve", index: idx });
+                                        const res = selectFromPointer({ kind: "curve", index: idx }, e);
+                                        if (res.keepMulti) {
+                                            setDragging({
+                                                kind: "multi-drag",
+                                                startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                snapshot: spec,
+                                                recorded: false,
+                                            });
+                                        }
                                     }}
                                     onDoubleClick={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "curve", index: idx });
+                                        setSelections([{ kind: "curve", index: idx }]);
                                         onEditElement?.({ kind: "curve", index: idx });
                                     }}
                                 />
@@ -1739,7 +2114,7 @@ export function FigureCanvas({
                                     d={d}
                                     fill="none"
                                     stroke={isSelected ? "#059669" : "#000000"}
-                                    strokeWidth={isSelected ? 2.8 : cv.strokeWidth || 2}
+                                    strokeWidth={isSelected ? Math.max(2.8, baseSw + 0.8) : baseSw}
                                     strokeLinecap="round"
                                     strokeDasharray={cv.style === "dashed" ? "5,4" : undefined}
                                     markerEnd={cv.arrow ? "url(#editor-arrow)" : undefined}
@@ -1747,6 +2122,7 @@ export function FigureCanvas({
                                 />
                                 {/* 选中曲线时展示控制点可拖拽 */}
                                 {isSelected &&
+                                    selectedList.length === 1 &&
                                     tool === "select" &&
                                     cv.points.map((cpt, pIdx) => (
                                         <circle
@@ -1815,7 +2191,7 @@ export function FigureCanvas({
                         const p1 = pointMap.get(seg.from);
                         const p2 = pointMap.get(seg.to);
                         if (!p1 || !p2) return null;
-                        const isSelected = selection?.kind === "segment" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "segment", index: idx });
                         const isAnglePicked = tool === "add-angle" && pendingAngleFirst?.index === idx;
                         const isAngleHover = tool === "add-angle" && hoveredSegmentIdx === idx;
                         const segInteractive = tool === "select" || tool === "add-angle";
@@ -1826,6 +2202,7 @@ export function FigureCanvas({
                             : isSelected
                             ? "#059669"
                             : "#000000";
+                        const baseSw = seg.strokeWidth || 2;
                         return (
                             <g key={`seg-${idx}`}>
                                 <line
@@ -1852,12 +2229,20 @@ export function FigureCanvas({
                                         }
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "segment", index: idx });
+                                        const res = selectFromPointer({ kind: "segment", index: idx }, e);
+                                        if (res.keepMulti) {
+                                            setDragging({
+                                                kind: "multi-drag",
+                                                startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                snapshot: spec,
+                                                recorded: false,
+                                            });
+                                        }
                                     }}
                                     onDoubleClick={(e) => {
                                         if (tool !== "select") return;
                                         e.stopPropagation();
-                                        onSelect({ kind: "segment", index: idx });
+                                        setSelections([{ kind: "segment", index: idx }]);
                                         onEditElement?.({ kind: "segment", index: idx });
                                     }}
                                 />
@@ -1867,7 +2252,13 @@ export function FigureCanvas({
                                     x2={p2.x}
                                     y2={p2.y}
                                     stroke={segStroke}
-                                    strokeWidth={isSelected || isAnglePicked ? 3 : isAngleHover ? 2.6 : seg.strokeWidth || 2}
+                                    strokeWidth={
+                                        isSelected || isAnglePicked
+                                            ? Math.max(3, baseSw + 0.8)
+                                            : isAngleHover
+                                            ? Math.max(2.6, baseSw + 0.4)
+                                            : baseSw
+                                    }
                                     strokeLinecap="round"
                                     strokeDasharray={seg.style === "dashed" ? "5,4" : undefined}
                                     markerEnd={seg.arrow ? "url(#editor-arrow)" : undefined}
@@ -1905,7 +2296,7 @@ export function FigureCanvas({
 
                     {/* 点与点名标签（无默认虚线圆，仅选中/悬停/待连线起点时显示简洁提示圈） */}
                     {spec.points.map((pt, idx) => {
-                        const isSelected = selection?.kind === "point" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "point", index: idx });
                         const isHovered = tool === "select" && hoveredPointIdx === idx;
                         const isPending =
                             (tool === "add-segment" && pendingSegmentFrom === pt.id) ||
@@ -1918,7 +2309,13 @@ export function FigureCanvas({
                         return (
                             <g key={`pt-${pt.id}-${idx}`}>
                                 {pt.showDot && (
-                                    <circle cx={pt.x} cy={pt.y} r={2.8} fill="#000000" className="pointer-events-none" />
+                                    <circle
+                                        cx={pt.x}
+                                        cy={pt.y}
+                                        r={pt.dotRadius || 2.8}
+                                        fill="#000000"
+                                        className="pointer-events-none"
+                                    />
                                 )}
                                 {(isPending || isSelected || isHovered) && (
                                     <circle
@@ -1949,12 +2346,22 @@ export function FigureCanvas({
                                         onPointerDown={(e) => {
                                             e.stopPropagation();
                                             dragRecordedRef.current = false;
-                                            onSelect({ kind: "point", index: idx });
+                                            const res = selectFromPointer({ kind: "point", index: idx }, e);
+                                            if (res.toggled) return;
+                                            if (res.keepMulti) {
+                                                setDragging({
+                                                    kind: "multi-drag",
+                                                    startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                                    snapshot: spec,
+                                                    recorded: false,
+                                                });
+                                                return;
+                                            }
                                             setDragging({ kind: "point", index: idx, recorded: false });
                                         }}
                                         onDoubleClick={(e) => {
                                             e.stopPropagation();
-                                            onSelect({ kind: "point", index: idx });
+                                            setSelections([{ kind: "point", index: idx }]);
                                             onEditElement?.({ kind: "point", index: idx });
                                         }}
                                     />
@@ -1979,7 +2386,17 @@ export function FigureCanvas({
                                             e.stopPropagation();
                                             dragRecordedRef.current = false;
                                             const raw = toRawSvgCoords(e.clientX, e.clientY);
-                                            onSelect({ kind: "point", index: idx });
+                                            const res = selectFromPointer({ kind: "point", index: idx }, e);
+                                            if (res.toggled) return;
+                                            if (res.keepMulti) {
+                                                setDragging({
+                                                    kind: "multi-drag",
+                                                    startRaw: raw,
+                                                    snapshot: spec,
+                                                    recorded: false,
+                                                });
+                                                return;
+                                            }
                                             setDragging({
                                                 kind: "point-label",
                                                 index: idx,
@@ -1992,7 +2409,7 @@ export function FigureCanvas({
                                         onDoubleClick={(e) => {
                                             if (tool !== "select") return;
                                             e.stopPropagation();
-                                            onSelect({ kind: "point", index: idx });
+                                            setSelections([{ kind: "point", index: idx }]);
                                             onEditElement?.({ kind: "point", index: idx });
                                         }}
                                     >
@@ -2005,7 +2422,7 @@ export function FigureCanvas({
 
                     {/* 自由文本标注 */}
                     {spec.labels.map((lbl, idx) => {
-                        const isSelected = selection?.kind === "label" && selection.index === idx;
+                        const isSelected = isItemSelected({ kind: "label", index: idx });
                         return (
                             <g
                                 key={`lbl-${idx}`}
@@ -2015,13 +2432,23 @@ export function FigureCanvas({
                                     if (tool !== "select") return;
                                     e.stopPropagation();
                                     dragRecordedRef.current = false;
-                                    onSelect({ kind: "label", index: idx });
+                                    const res = selectFromPointer({ kind: "label", index: idx }, e);
+                                    if (res.toggled) return;
+                                    if (res.keepMulti) {
+                                        setDragging({
+                                            kind: "multi-drag",
+                                            startRaw: toRawSvgCoords(e.clientX, e.clientY),
+                                            snapshot: spec,
+                                            recorded: false,
+                                        });
+                                        return;
+                                    }
                                     setDragging({ kind: "label", index: idx, recorded: false });
                                 }}
                                 onDoubleClick={(e) => {
                                     if (tool !== "select") return;
                                     e.stopPropagation();
-                                    onSelect({ kind: "label", index: idx });
+                                    setSelections([{ kind: "label", index: idx }]);
                                     onEditElement?.({ kind: "label", index: idx });
                                 }}
                             >
@@ -2050,6 +2477,79 @@ export function FigureCanvas({
                             </g>
                         );
                     })}
+
+                    {/* 选中单条线段时在两端展示可拖拽端点手柄，支持拖拽改变长度与方向 */}
+                    {tool === "select" &&
+                        selectedList.length === 1 &&
+                        selectedList[0].kind === "segment" && (() => {
+                            const segIdx = selectedList[0].index;
+                            const seg = spec.segments[segIdx];
+                            if (!seg) return null;
+                            const pFrom = pointMap.get(seg.from);
+                            const pTo = pointMap.get(seg.to);
+                            if (!pFrom || !pTo) return null;
+                            const handles = [
+                                { hit: "segment-end-from", pt: pFrom, fixed: pTo, pointId: seg.from },
+                                { hit: "segment-end-to", pt: pTo, fixed: pFrom, pointId: seg.to },
+                            ];
+                            return (
+                                <g>
+                                    {handles.map((h) => {
+                                        const dx0 = h.pt.x - h.fixed.x;
+                                        const dy0 = h.pt.y - h.fixed.y;
+                                        const len0 = Math.hypot(dx0, dy0);
+                                        const unitDir =
+                                            len0 > 1e-3 ? { ux: dx0 / len0, uy: dy0 / len0 } : null;
+                                        return (
+                                            <circle
+                                                key={h.hit}
+                                                cx={h.pt.x}
+                                                cy={h.pt.y}
+                                                r={5.5}
+                                                fill="#10b981"
+                                                stroke="#ffffff"
+                                                strokeWidth={1.5}
+                                                data-figure-hit={h.hit}
+                                                className="cursor-grab active:cursor-grabbing"
+                                                onPointerDown={(e) => {
+                                                    e.stopPropagation();
+                                                    dragRecordedRef.current = false;
+                                                    setDragging({
+                                                        kind: "segment-endpoint",
+                                                        segmentIndex: segIdx,
+                                                        pointId: h.pointId,
+                                                        fixedPoint: { x: h.fixed.x, y: h.fixed.y },
+                                                        unitDir,
+                                                        recorded: false,
+                                                    });
+                                                }}
+                                                onDoubleClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onEditElement?.({ kind: "segment", index: segIdx });
+                                                }}
+                                            >
+                                                <title>拖拽端点改变线段长度与方向（沿原方向可保持倾角）</title>
+                                            </circle>
+                                        );
+                                    })}
+                                </g>
+                            );
+                        })()}
+
+                    {/* 框选矩形 */}
+                    {dragging?.kind === "marquee" && (
+                        <rect
+                            x={Math.min(dragging.startRaw.x, dragging.currentRaw.x)}
+                            y={Math.min(dragging.startRaw.y, dragging.currentRaw.y)}
+                            width={Math.abs(dragging.currentRaw.x - dragging.startRaw.x)}
+                            height={Math.abs(dragging.currentRaw.y - dragging.startRaw.y)}
+                            fill="rgba(16, 185, 129, 0.12)"
+                            stroke="#059669"
+                            strokeWidth={1.2}
+                            strokeDasharray="4,2"
+                            className="pointer-events-none"
+                        />
+                    )}
                 </svg>
 
                 {/* 空白画布引导提示 */}
@@ -2114,7 +2614,10 @@ export function FigureCanvas({
             {/* 操作提示与当前坐标 / 吸附状态 */}
             <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
                 <span>
-                    {tool === "select" && "提示：拖拽点、点字母、坐标系原点或轴端手柄（可调范围）与曲线/文本；拖拽空白处可移动画布，双击元素改参数，Delete 删除。"}
+                    {tool === "select" &&
+                        (boxSelectMode
+                            ? "框选模式：直接拖拽画布即可框选多个元素，或点击元素逐个加选/减选；Shift + 拖拽也可框选。"
+                            : "提示：选中线段可拖拽两端绿色手柄改变长度（沿原方向可保持倾角）；拖拽点/字母或 Shift+点击多选，拖拽空白处移动画布，双击改参数。")}
                     {tool === "add-point" && "点击画布任意位置添加新顶点（支持吸附线段/中点/圆周/网格）。"}
                     {tool === "add-segment" &&
                         (pendingSegmentFrom

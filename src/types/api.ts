@@ -1,5 +1,6 @@
 import { ParsedQuestion } from "@/lib/ai/types";
 import type { VendorConfig, VendorProviderId } from "@/lib/ai/vendor-presets";
+import type { DesktopUpdaterConfig } from "@/lib/desktop-updater-config";
 import type { MasteryStatus } from "@/lib/mastery-status";
 
 // 通用分页响应类型
@@ -184,6 +185,7 @@ export interface AppConfig extends VendorConfigs {
     timeouts?: {
         analyze?: number; // 毫秒
     };
+    desktopUpdater?: DesktopUpdaterConfig;
 }
 
 

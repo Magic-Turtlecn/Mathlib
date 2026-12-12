@@ -26,6 +26,17 @@ const updaterUtils = require('../../../packaging/desktop/updater-utils.js') as {
         currentVersion: string,
         opts?: { updateInfo?: { version?: string; fileName?: string } | null; forceCleanAll?: boolean }
     ) => string[];
+    normalizeWebdavUrl: (raw: unknown) => string;
+    buildWebdavAuthHeader: (username?: string, password?: string) => string | null;
+    resolveUpdaterFeedConfig: (
+        appConfig: unknown,
+        repoInfo?: { owner: string; repo: string }
+    ) => {
+        channel: 'github' | 'webdav';
+        feedOptions: Record<string, string> | null;
+        requestHeaders: Record<string, string> | null;
+        error: string | null;
+    };
 };
 
 describe('desktop updater utils', () => {
@@ -113,5 +124,53 @@ describe('desktop updater utils', () => {
         expect(
             updaterUtils.findObsoleteUpdaterFiles(['Mathlib-Win-Setup-1.0.3-x64.exe'], '1.0.2', { forceCleanAll: true })
         ).toEqual(['Mathlib-Win-Setup-1.0.3-x64.exe']);
+    });
+
+    it('规范化 WebDAV 地址并解析 GitHub / WebDAV 更新源配置', () => {
+        expect(updaterUtils.normalizeWebdavUrl('https://dav.jianguoyun.com/dav/MathlibUpdate')).toBe(
+            'https://dav.jianguoyun.com/dav/MathlibUpdate/'
+        );
+        expect(updaterUtils.normalizeWebdavUrl('https://dav.jianguoyun.com/dav/MathlibUpdate/latest.yml')).toBe(
+            'https://dav.jianguoyun.com/dav/MathlibUpdate/'
+        );
+        expect(updaterUtils.normalizeWebdavUrl('ftp://invalid.example.com/')).toBe('');
+
+        expect(updaterUtils.resolveUpdaterFeedConfig({})).toEqual({
+            channel: 'github',
+            feedOptions: { provider: 'github', owner: 'Magic-Turtlecn', repo: 'Mathlib' },
+            requestHeaders: null,
+            error: null,
+        });
+
+        const webdavResolved = updaterUtils.resolveUpdaterFeedConfig({
+            desktopUpdater: {
+                channel: 'webdav',
+                webdav: {
+                    url: 'https://dav.jianguoyun.com/dav/MathlibUpdate',
+                    username: 'parent@example.com',
+                    password: 'app-password',
+                },
+            },
+        });
+        expect(webdavResolved.channel).toBe('webdav');
+        expect(webdavResolved.error).toBeNull();
+        expect(webdavResolved.feedOptions).toEqual({
+            provider: 'generic',
+            url: 'https://dav.jianguoyun.com/dav/MathlibUpdate/',
+        });
+        expect(webdavResolved.requestHeaders).toEqual({
+            Authorization: `Basic ${Buffer.from('parent@example.com:app-password').toString('base64')}`,
+        });
+
+        expect(
+            updaterUtils.resolveUpdaterFeedConfig({
+                desktopUpdater: { channel: 'webdav', webdav: { url: 'not-a-url' } },
+            })
+        ).toEqual({
+            channel: 'webdav',
+            feedOptions: null,
+            requestHeaders: null,
+            error: 'INVALID_WEBDAV_URL',
+        });
     });
 });

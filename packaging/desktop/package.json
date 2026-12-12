@@ -36,6 +36,7 @@
     "asar": false,
     "files": [
       "main.js",
+      "desktop-preload.js",
       "updater-utils.js",
       "updater-preload.js",
       "package.json",

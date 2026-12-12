@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DesktopUpdaterSetting } from "@/components/settings/desktop-updater-setting";
 import { DuplicateThresholdSetting } from "@/components/settings/duplicate-threshold-setting";
 import { ImportPreferenceSetting } from "@/components/settings/import-preference-setting";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -18,10 +19,11 @@ interface GeneralSettingsProps {
     isAdmin: boolean;
     /** 配置加载或保存中时禁用全局设置 */
     disabled: boolean;
+    onSaveAndCheckUpdates?: () => Promise<boolean>;
 }
 
-/** 常规设置：AI 超时（管理员）以及导入与查重偏好 */
-export function GeneralSettings({ config, setConfig, isAdmin }: GeneralSettingsProps) {
+/** 常规设置：AI 超时、桌面端更新源（管理员）以及导入与查重偏好 */
+export function GeneralSettings({ config, setConfig, isAdmin, disabled, onSaveAndCheckUpdates }: GeneralSettingsProps) {
     const { t } = useLanguage();
     const setTimeoutSeconds = (seconds: number) => setConfig(prev => ({ ...prev, timeouts: { ...prev.timeouts, analyze: seconds * 1000 } }));
 
@@ -54,6 +56,15 @@ export function GeneralSettings({ config, setConfig, isAdmin }: GeneralSettingsP
 
             <ImportPreferenceSetting />
             <DuplicateThresholdSetting />
+
+            {isAdmin && (
+                <DesktopUpdaterSetting
+                    config={config}
+                    setConfig={setConfig}
+                    disabled={disabled}
+                    onSaveAndCheck={onSaveAndCheckUpdates}
+                />
+            )}
         </div>
     );
 }

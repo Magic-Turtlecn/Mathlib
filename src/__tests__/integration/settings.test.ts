@@ -29,6 +29,14 @@ const mocks = vi.hoisted(() => ({
             analyze: '',
             similar: '',
         },
+        desktopUpdater: {
+            channel: 'github',
+            webdav: {
+                url: '',
+                username: '',
+                password: 'saved-webdav-password',
+            },
+        },
     })),
     mockUpdateAppConfig: vi.fn((config: Partial<AppConfig>) => ({
         ...config,
@@ -82,6 +90,7 @@ describe('/api/settings', () => {
             expect(data.timeZone).toBe('Asia/Shanghai');
             expect(JSON.stringify(data)).not.toContain('sk-test-key');
             expect(JSON.stringify(data)).not.toContain('AIza-test-key');
+            expect(JSON.stringify(data)).not.toContain('saved-webdav-password');
         });
 
         it('未登录时 POST 返回 401，且不写配置', async () => {
@@ -342,6 +351,53 @@ describe('/api/settings', () => {
             expect(mocks.mockUpdateAppConfig).toHaveBeenCalledWith(
                 expect.objectContaining({ allowRegistration: false })
             );
+        });
+
+        it('应该支持保存桌面端更新源配置并保留掩码 WebDAV 密码', async () => {
+            const response = await POST(new Request('http://localhost/api/settings', {
+                method: 'POST',
+                body: JSON.stringify({
+                    desktopUpdater: {
+                        channel: 'webdav',
+                        webdav: {
+                            url: 'https://dav.jianguoyun.com/dav/MathlibUpdate',
+                            username: 'parent@example.com',
+                            password: '********',
+                        },
+                    },
+                }),
+                headers: { 'Content-Type': 'application/json' },
+            }));
+
+            expect(response.status).toBe(200);
+            expect(mocks.mockUpdateAppConfig).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    desktopUpdater: {
+                        channel: 'webdav',
+                        webdav: {
+                            url: 'https://dav.jianguoyun.com/dav/MathlibUpdate/',
+                            username: 'parent@example.com',
+                            password: 'saved-webdav-password',
+                        },
+                    },
+                })
+            );
+        });
+
+        it('切换为 WebDAV 但地址无效或缺失时返回 400', async () => {
+            for (const badBody of [
+                { desktopUpdater: { channel: 'mirror' } },
+                { desktopUpdater: { channel: 'webdav', webdav: { url: '' } } },
+                { desktopUpdater: { channel: 'webdav', webdav: { url: 'not-a-url' } } },
+            ]) {
+                const response = await POST(new Request('http://localhost/api/settings', {
+                    method: 'POST',
+                    body: JSON.stringify(badBody),
+                    headers: { 'Content-Type': 'application/json' },
+                }));
+                expect(response.status).toBe(400);
+            }
+            expect(mocks.mockUpdateAppConfig).not.toHaveBeenCalled();
         });
 
         it('应该处理更新失败的情况', async () => {

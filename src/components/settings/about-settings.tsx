@@ -1,16 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ExternalLink, Github, History, Info, MessageSquareText, ScrollText } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ExternalLink, Github, History, Info, MessageSquareText, RefreshCw, ScrollText } from "lucide-react";
 import { CHANGELOG_OPEN_EVENT } from "@/components/changelog-dialog";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PROJECT_REPO_URL } from "@/lib/constants/project";
+import { getDesktopAppBridge } from "@/lib/desktop-app";
+import type { DesktopAppBridge } from "@/lib/desktop-app";
+
+const subscribeNothing = () => () => undefined;
 
 /** 关于：版本号与项目链接 */
 export function AboutSettings() {
     const { t } = useLanguage();
     const [version, setVersion] = useState("");
+    const desktopBridge = useSyncExternalStore<DesktopAppBridge | null>(subscribeNothing, getDesktopAppBridge, () => null);
 
     useEffect(() => {
         fetch("/api/version")
@@ -49,6 +54,17 @@ export function AboutSettings() {
                     <History className="h-4 w-4" />
                     {t.settings?.about?.localChangelog || "更新日志"}
                 </Button>
+                {desktopBridge && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className="gap-2 w-full sm:w-auto"
+                        onClick={() => void desktopBridge.checkForUpdates()}
+                    >
+                        <RefreshCw className="h-4 w-4" />
+                        {t.settings?.about?.checkUpdates || "检查更新"}
+                    </Button>
+                )}
                 {links.map(({ href, icon: Icon, label }) => (
                     <Button key={href} variant="outline" asChild className="gap-2 w-full sm:w-auto">
                         <a href={href} target="_blank" rel="noopener noreferrer">

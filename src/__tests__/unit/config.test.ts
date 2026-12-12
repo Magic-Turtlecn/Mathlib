@@ -313,5 +313,39 @@ describe('config module', () => {
 
             expect(result.allowRegistration).toBe(false);
         });
+
+        it('应该保存并规范化桌面端 WebDAV 更新源配置，拒绝无效通道或地址', async () => {
+            mockNoConfigFile();
+            vi.mocked(fs.writeFileSync).mockImplementation(() => { });
+
+            const { updateAppConfig } = await import('@/lib/config');
+            const result = updateAppConfig({
+                desktopUpdater: {
+                    channel: 'webdav',
+                    webdav: {
+                        url: 'https://dav.jianguoyun.com/dav/MathlibUpdate',
+                        username: 'user@example.com',
+                        password: 'secret',
+                    },
+                },
+            });
+
+            expect(result.desktopUpdater).toEqual({
+                channel: 'webdav',
+                webdav: {
+                    url: 'https://dav.jianguoyun.com/dav/MathlibUpdate/',
+                    username: 'user@example.com',
+                    password: 'secret',
+                },
+            });
+
+            expect(() => updateAppConfig({
+                desktopUpdater: { channel: 'webdav', webdav: { url: '' } },
+            })).toThrow('INVALID_WEBDAV_URL');
+
+            expect(() => updateAppConfig({
+                desktopUpdater: { channel: 'unknown' as 'github' },
+            })).toThrow('INVALID_UPDATER_CHANNEL');
+        });
     });
 });

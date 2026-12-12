@@ -2,6 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import { createLogger } from './logger';
 import { DEFAULT_TIME_ZONE, isValidTimeZone } from './date-time';
+import {
+    DEFAULT_DESKTOP_UPDATER_CONFIG,
+    isValidUpdateChannel,
+    normalizeWebdavUrl,
+} from './desktop-updater-config';
+import type { DesktopUpdaterConfig } from './desktop-updater-config';
 import { VENDOR_PROVIDER_IDS, VENDOR_PRESETS } from './ai/vendor-presets';
 import type { VendorConfig, VendorProviderId } from './ai/vendor-presets';
 
@@ -57,6 +63,7 @@ export interface AppConfig extends VendorConfigs {
     timeouts?: {
         analyze?: number; // 毫秒
     };
+    desktopUpdater?: DesktopUpdaterConfig;
 }
 
 // 旧版 OpenAI 配置格式（用于迁移检测）
@@ -157,7 +164,31 @@ const DEFAULT_CONFIG: AppConfig = {
     timeouts: {
         analyze: 180000,
     },
+    desktopUpdater: DEFAULT_DESKTOP_UPDATER_CONFIG,
 };
+
+function mergeDesktopUpdaterConfig(
+    base?: DesktopUpdaterConfig,
+    override?: Partial<DesktopUpdaterConfig>
+): DesktopUpdaterConfig {
+    const channel = isValidUpdateChannel(override?.channel)
+        ? override.channel
+        : (isValidUpdateChannel(base?.channel) ? base.channel : 'github');
+    const rawUrl = override?.webdav?.url ?? base?.webdav?.url ?? '';
+    const trimmedUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    const normalizedUrl = trimmedUrl ? normalizeWebdavUrl(trimmedUrl) : '';
+    const rawUsername = override?.webdav?.username ?? base?.webdav?.username ?? '';
+    const rawPassword = override?.webdav?.password ?? base?.webdav?.password ?? '';
+
+    return {
+        channel,
+        webdav: {
+            url: normalizedUrl,
+            username: typeof rawUsername === 'string' ? rawUsername.trim() : '',
+            password: typeof rawPassword === 'string' ? rawPassword : '',
+        },
+    };
+}
 
 // 合并各国产大模型渠道的配置，保证每个渠道都有对象
 function mergeVendorConfigs(base: Partial<AppConfig>, override: Partial<AppConfig>): VendorConfigs {
@@ -222,6 +253,7 @@ export function getAppConfig(): AppConfig {
                 ...mergeVendorConfigs(DEFAULT_CONFIG, userConfig),
                 prompts: { ...DEFAULT_CONFIG.prompts, ...userConfig.prompts },
                 timeouts: { ...DEFAULT_CONFIG.timeouts, ...userConfig.timeouts },
+                desktopUpdater: mergeDesktopUpdaterConfig(DEFAULT_CONFIG.desktopUpdater, userConfig.desktopUpdater),
             };
         } catch (error) {
             logger.error({ error }, 'Failed to read config file');
@@ -235,7 +267,24 @@ export function updateAppConfig(newConfig: Partial<AppConfig>) {
     if (newConfig.timeZone !== undefined && !isValidTimeZone(newConfig.timeZone)) {
         throw new Error('INVALID_TIME_ZONE');
     }
+    if (newConfig.desktopUpdater !== undefined) {
+        const nextUpdater = newConfig.desktopUpdater;
+        if (nextUpdater.channel !== undefined && !isValidUpdateChannel(nextUpdater.channel)) {
+            throw new Error('INVALID_UPDATER_CHANNEL');
+        }
+        const rawUrl = nextUpdater.webdav?.url;
+        if (rawUrl !== undefined && typeof rawUrl !== 'string') {
+            throw new Error('INVALID_WEBDAV_URL');
+        }
+        if (typeof rawUrl === 'string' && rawUrl.trim() && !normalizeWebdavUrl(rawUrl)) {
+            throw new Error('INVALID_WEBDAV_URL');
+        }
+    }
     const currentConfig = getAppConfig();
+    const mergedUpdater = mergeDesktopUpdaterConfig(currentConfig.desktopUpdater, newConfig.desktopUpdater);
+    if (newConfig.desktopUpdater !== undefined && mergedUpdater.channel === 'webdav' && !mergedUpdater.webdav?.url) {
+        throw new Error('INVALID_WEBDAV_URL');
+    }
     const updatedConfig = {
         ...currentConfig,
         ...newConfig,
@@ -250,6 +299,7 @@ export function updateAppConfig(newConfig: Partial<AppConfig>) {
         ...mergeVendorConfigs(currentConfig, newConfig),
         prompts: { ...currentConfig.prompts, ...newConfig.prompts },
         timeouts: { ...currentConfig.timeouts, ...newConfig.timeouts },
+        desktopUpdater: mergedUpdater,
     };
 
     try {

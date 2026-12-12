@@ -22,6 +22,7 @@ import { GeneralSettings } from "@/components/settings/general-settings";
 import { PromptSettings } from "@/components/settings/prompt-settings";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
+import { isValidWebdavUrl } from "@/lib/desktop-updater-config";
 import { toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import type { Translations } from "@/lib/translations";
@@ -41,6 +42,11 @@ function validateConfig(config: AppConfig, t: Translations): string | null {
         if (!config.azure?.endpoint?.trim()) return t.settings?.ai?.validationAzureEndpointRequired || 'Azure Endpoint is required';
         if (!config.azure?.deploymentName?.trim()) return t.settings?.ai?.validationAzureDeploymentRequired || 'Deployment Name is required';
         if (!config.azure?.apiKey?.trim()) return t.settings?.ai?.validationApiKeyRequired || 'API Key is required';
+    }
+    if (config.desktopUpdater?.channel === 'webdav') {
+        const rawUrl = config.desktopUpdater?.webdav?.url?.trim();
+        if (!rawUrl) return t.settings?.updater?.validationWebdavUrlRequired || 'WebDAV directory URL is required';
+        if (!isValidWebdavUrl(rawUrl)) return t.settings?.updater?.validationWebdavUrlInvalid || 'Enter a valid http:// or https:// WebDAV directory URL';
     }
     return null;
 }
@@ -88,11 +94,11 @@ export function SettingsDialog() {
         }
     }, [open, fetchSettings]);
 
-    const handleSaveSettings = async () => {
+    const handleSaveSettings = async (): Promise<boolean> => {
         const validationError = validateConfig(config, t);
         if (validationError) {
             toast.error(validationError);
-            return;
+            return false;
         }
 
         setSaving(true);
@@ -102,9 +108,11 @@ export function SettingsDialog() {
             toast.success(t.settings?.messages?.saved || "Settings saved");
             // 保存成功后滚动到顶部，方便关闭对话框
             dialogContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            return true;
         } catch (error) {
             frontendLogger.error('[SettingsDialog]', 'Failed to save settings', { error });
             toast.error(t.settings?.messages?.saveFailed || "Failed to save");
+            return false;
         } finally {
             setSaving(false);
         }
@@ -147,7 +155,13 @@ export function SettingsDialog() {
                     </TabsList>
 
                     <TabsContent value="general" className="space-y-4 py-4">
-                        <GeneralSettings config={config} setConfig={setConfig} isAdmin={isAdmin} disabled={loading || saving} />
+                        <GeneralSettings
+                            config={config}
+                            setConfig={setConfig}
+                            isAdmin={isAdmin}
+                            disabled={loading || saving}
+                            onSaveAndCheckUpdates={handleSaveSettings}
+                        />
                         {isAdmin && saveButton(t.settings?.save || "Save Settings")}
                     </TabsContent>
 

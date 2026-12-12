@@ -17,6 +17,7 @@ const {
     resolveUpdaterDownloadDir,
     parseReleaseNotesToBlocks,
     findObsoleteUpdaterFiles,
+    resolveUpdaterFeedConfig,
 } = require('./updater-utils');
 
 let autoUpdater = null;
@@ -44,6 +45,8 @@ let isManualCheck = false;
 let installCountdownTimer = null;
 let cleanupRetryTimer = null;
 let updaterIpcRegistered = false;
+let desktopIpcRegistered = false;
+let currentUpdaterChannel = 'github';
 let currentUpdaterWindowHeight = 320;
 let updaterState = {
     phase: 'idle',
@@ -251,6 +254,7 @@ function createWindow() {
         autoHideMenuBar: true,
         show: false,
         webPreferences: {
+            preload: path.join(__dirname, 'desktop-preload.js'),
             contextIsolation: true,
             sandbox: true,
             // 避免等待期间窗口被遮挡时 Chromium 节流渲染导致界面迟滞
@@ -859,8 +863,46 @@ function registerUpdaterIpc() {
     });
 }
 
+function getDesktopConfigPath() {
+    return path.join(app.getPath('userData'), 'data', 'config', 'app-config.json');
+}
+
+function readDesktopAppConfig() {
+    try {
+        const raw = fs.readFileSync(getDesktopConfigPath(), 'utf8');
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function applyUpdaterSourceConfig() {
+    if (!autoUpdater) return { ok: false, error: 'UPDATER_UNAVAILABLE' };
+    const resolved = resolveUpdaterFeedConfig(readDesktopAppConfig(), {
+        owner: 'Magic-Turtlecn',
+        repo: 'Mathlib',
+    });
+    currentUpdaterChannel = resolved.channel;
+    if (resolved.error || !resolved.feedOptions) {
+        return { ok: false, channel: resolved.channel, error: resolved.error || 'INVALID_UPDATER_CONFIG' };
+    }
+    autoUpdater.setFeedURL(resolved.feedOptions);
+    autoUpdater.requestHeaders = resolved.requestHeaders || null;
+    return { ok: true, channel: resolved.channel };
+}
+
+function registerDesktopIpc() {
+    if (desktopIpcRegistered) return;
+    desktopIpcRegistered = true;
+    ipcMain.handle('desktop:check-updates', () => {
+        checkForUpdates(true);
+    });
+}
+
 function setupAutoUpdater() {
     cleanupInstalledUpdaterPackages();
+    registerDesktopIpc();
     if (!autoUpdater) return;
     registerUpdaterIpc();
 
@@ -872,6 +914,7 @@ function setupAutoUpdater() {
     autoUpdater.allowDowngrade = false;
     // 禁用差分块下载：跨版本升级时跳过中间版本 blockmap 校验，直接下载完整安装包以保证成功率
     autoUpdater.disableDifferentialDownload = true;
+    applyUpdaterSourceConfig();
 
     autoUpdater.on('checking-for-update', () => {
         console.log('[updater] 正在检查新版本...');
@@ -938,13 +981,17 @@ function setupAutoUpdater() {
         clearInstallCountdown();
         pushUpdaterState({ phase: 'idle' });
         if (updateWin && !updateWin.isDestroyed()) updateWin.close();
-        appendUpdaterLog(`更新异常：${err.message || err}`);
+        const channelLabel = currentUpdaterChannel === 'webdav' ? 'WebDAV（国内）' : 'GitHub（海外）';
+        appendUpdaterLog(`更新异常（${channelLabel}）：${err.message || err}`);
         if (isManualCheck) {
+            const hint = currentUpdaterChannel === 'webdav'
+                ? '请检查 WebDAV 目录地址、账号、第三方应用密码以及目录中是否存在 latest.yml。'
+                : '若国内网络无法连接 GitHub，可前往「设置 → 通用 → 桌面端更新源」切换为 WebDAV 更新。';
             dialog.showMessageBox(win, {
                 type: 'warning',
                 title: '检查更新失败',
                 message: '无法获取或下载更新',
-                detail: `更新过程中出错，请检查网络连接或稍后重试。\n错误信息：${err.message || err}`,
+                detail: `当前更新源：${channelLabel}\n${hint}\n错误信息：${err.message || err}`,
                 buttons: ['确定'],
             });
         }
@@ -1030,12 +1077,28 @@ function checkForUpdates(manual = false) {
         return;
     }
     isManualCheck = manual;
+    const sourceResult = applyUpdaterSourceConfig();
+    if (!sourceResult.ok) {
+        appendUpdaterLog(`跳过检查更新：WebDAV 更新源配置无效（${sourceResult.error}）`);
+        if (manual && win && !win.isDestroyed()) {
+            dialog.showMessageBox(win, {
+                type: 'warning',
+                title: '检查更新失败',
+                message: 'WebDAV 更新源配置无效',
+                detail: '当前已选择 WebDAV（国内）更新，但未填写有效的 WebDAV 目录地址。\n请前往「设置 → 通用 → 桌面端更新源」检查并保存配置后再试。',
+                buttons: ['确定'],
+            });
+        }
+        return;
+    }
+    appendUpdaterLog(`开始检查更新（通道：${sourceResult.channel === 'webdav' ? 'WebDAV' : 'GitHub'}）`);
     autoUpdater.checkForUpdates().catch((err) => {
         console.error('[updater] checkForUpdates 异常:', err);
     });
 }
 
 async function boot() {
+    registerDesktopIpc();
     Menu.setApplicationMenu(buildAppMenu());
     createWindow();
     try {

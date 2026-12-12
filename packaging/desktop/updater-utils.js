@@ -1,5 +1,87 @@
 const path = require('node:path');
 
+const DEFAULT_GITHUB_REPO = {
+    owner: 'Magic-Turtlecn',
+    repo: 'Mathlib',
+};
+
+/**
+ * 规范化 WebDAV 目录地址：校验 http/https 协议，自动移除误填的 latest.yml 后缀并补齐末尾斜杠。
+ * 非法地址返回空字符串。
+ */
+function normalizeWebdavUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        return '';
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return '';
+    }
+
+    if (/\/latest\.yml$/i.test(parsed.pathname)) {
+        parsed.pathname = parsed.pathname.slice(0, -'latest.yml'.length);
+    }
+    if (!parsed.pathname.endsWith('/')) {
+        parsed.pathname += '/';
+    }
+    return parsed.toString();
+}
+
+function buildWebdavAuthHeader(username, password) {
+    const user = typeof username === 'string' ? username.trim() : '';
+    const pass = typeof password === 'string' ? password : '';
+    if (!user && !pass) return null;
+    return `Basic ${Buffer.from(`${user}:${pass}`, 'utf8').toString('base64')}`;
+}
+
+/**
+ * 根据 app-config.json 中的 desktopUpdater 配置解析 electron-updater 更新源参数
+ */
+function resolveUpdaterFeedConfig(appConfig, repoInfo = DEFAULT_GITHUB_REPO) {
+    const updater = appConfig && typeof appConfig === 'object' ? appConfig.desktopUpdater : null;
+    const channel = updater && updater.channel === 'webdav' ? 'webdav' : 'github';
+
+    if (channel === 'webdav') {
+        const url = normalizeWebdavUrl(updater?.webdav?.url);
+        if (!url) {
+            return {
+                channel: 'webdav',
+                feedOptions: null,
+                requestHeaders: null,
+                error: 'INVALID_WEBDAV_URL',
+            };
+        }
+        const authHeader = buildWebdavAuthHeader(updater?.webdav?.username, updater?.webdav?.password);
+        return {
+            channel: 'webdav',
+            feedOptions: {
+                provider: 'generic',
+                url,
+            },
+            requestHeaders: authHeader ? { Authorization: authHeader } : null,
+            error: null,
+        };
+    }
+
+    return {
+        channel: 'github',
+        feedOptions: {
+            provider: 'github',
+            owner: repoInfo.owner,
+            repo: repoInfo.repo,
+        },
+        requestHeaders: null,
+        error: null,
+    };
+}
+
 /**
  * 规范化语义化版本号并拆分为核心数字段与预发布后缀，支持 "1.0"、"v1.0.1"、"1.2.0-1"
  */
@@ -278,4 +360,7 @@ module.exports = {
     formatReleaseNotes,
     extractVersionFromInstallerName,
     findObsoleteUpdaterFiles,
+    normalizeWebdavUrl,
+    buildWebdavAuthHeader,
+    resolveUpdaterFeedConfig,
 };

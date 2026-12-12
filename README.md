@@ -23,9 +23,7 @@ Mathlib 旨在帮助学生、家长与老师零门槛搭建本地个人初中数
 - **自动检查更新（Auto-Update）**：Windows 安装版每次启动自动检测最新版本并支持跨版本直接升级；下载过程中显示进度与下载目录，下载完成后告知安装包保存路径并自动完成安装与重启；也可随时按 `Alt` 键在顶部菜单「帮助」→「检查更新...」手动检测。
 - **数据完全本地化**：所有题库、配图与试卷数据安全保存在本机系统应用数据目录（`%APPDATA%\Mathlib\data`），卸载或更新不会丢失。
 
-📥 **下载安装**：前往 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载最新版 Windows 安装包：
-- **安装版**：`Mathlib-Win-Setup-<版本>-x64.exe`（推荐，支持后续自动检测更新与升级覆盖）
-- **免安装便携版**：`Mathlib-Win-Portable-<版本>-x64.exe`（绿色单文件，解压即用）
+📥 **下载安装**：前往 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载最新版 Windows 安装包：`Mathlib-Win-Setup-<版本>-x64.exe`（NSIS 安装版，支持自动检测更新与升级覆盖）。
 
 ---
 
@@ -99,7 +97,7 @@ Mathlib 旨在帮助学生、家长与老师零门槛搭建本地个人初中数
 ## 🚀 安装与运行方式
 
 ### 方式一：Windows 桌面版（个人与家庭使用首选）
-1. 前往 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载 `Mathlib-Win-Setup-<版本>-x64.exe` 或免安装便携版 `Mathlib-Win-Portable-<版本>-x64.exe`。
+1. 前往 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载 Windows 安装包 `Mathlib-Win-Setup-<版本>-x64.exe`。
 2. 双击安装并打开即可直接进入首页使用，**无需登录**，数据全部保存在本地。
 3. 若只使用「手动输入 + 通用提示词」方案，**无需配置任何 API Key**；如需使用软件内置拍照识题或重新解题功能，可在右上角「设置 → AI 提供商」中填入 API Key。
 

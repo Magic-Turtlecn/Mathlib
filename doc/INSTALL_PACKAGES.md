@@ -5,7 +5,6 @@ Mathlib 当前版本以 **Windows 桌面安装包**为主要发布产物（由 `
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
 | Windows（主发布） | `Mathlib-Win-Setup-<版本>-x64.exe` | NSIS 安装版，支持自动检查更新与覆盖升级 |
-| Windows（主发布） | `Mathlib-Win-Portable-<版本>-x64.exe` | 免安装便携版，绿色单文件直接运行 |
 
 校验和见 Release 中的 `SHA256SUMS.txt`。
 
@@ -21,7 +20,7 @@ Mathlib 当前版本以 **Windows 桌面安装包**为主要发布产物（由 `
 
 - **监听地址与端口**：只监听 `127.0.0.1`，默认端口 `39300`，被占用时自动顺延。
 - **数据目录**：`%APPDATA%\Mathlib\data`；服务端运行日志位于 `%APPDATA%\Mathlib\data\logs\server.log`，更新日志位于 `%APPDATA%\Mathlib\data\logs\updater.log`。
-- **自动更新**：安装版（NSIS）已集成 `electron-updater`，每次启动自动检测新版本（支持跨版本直接升级，禁用差分补丁校验以提升跨版本成功率）；也可按 `Alt` 键唤出菜单栏选择「帮助 → 检查更新...」或在「设置 → 通用 / 关于」手动触发检测。发现新版本时通过统一更新弹窗清晰展示更新说明与更新包下载目录（支持复制路径或打开文件夹）；下载完成后会告知安装包保存路径并在倒计时 5 秒后自动退出、静默安装并重启，新版启动时自动删除已安装的更新包缓存。便携版检测到更新时会引导前往 Release 页面下载新版。软件升级后首次进入主界面会自动弹出一次该版本的更新内容说明（后续可在「设置 → 关于 → 更新日志」随时重看）。
+- **自动更新**：安装版（NSIS）已集成 `electron-updater`，每次启动自动检测新版本（支持跨版本直接升级，禁用差分补丁校验以提升跨版本成功率）；也可按 `Alt` 键唤出菜单栏选择「帮助 → 检查更新...」或在「设置 → 通用 / 关于」手动触发检测。发现新版本时通过统一更新弹窗清晰展示更新说明与更新包下载目录（支持复制路径或打开文件夹）；下载完成后会告知安装包保存路径并在倒计时 5 秒后自动退出、静默安装并重启，新版启动时自动删除已安装的更新包缓存。软件升级后首次进入主界面会自动弹出一次该版本的更新内容说明（后续可在「设置 → 关于 → 更新日志」随时重看）。
 - **更新源切换（GitHub / WebDAV）**：可在「设置 → 通用 → 桌面端更新源」选择走 **GitHub 官方源（海外）** 或 **WebDAV 自定义源（国内，如坚果云）**，支持填写 WebDAV 目录地址、账号与第三方应用授权密码并在线测试连通性。若选择 WebDAV，需将发布产物中的 `latest.yml` 与 `Mathlib-Win-Setup-<版本>-x64.exe` 上传至对应的 WebDAV 目录。
 - **未签名提示**：安装包未进行商业代码签名，Windows 首次运行若弹出 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。
 
@@ -35,6 +34,6 @@ node scripts/package/build.mjs bundle                 # 构建通用服务端包
 node scripts/package/build.mjs desktop --win --x64    # 输出到 dist/desktop/release/
 ```
 
-构建完成后，安装包位于 `dist/desktop/release/` 目录（包含 `Mathlib-Win-Setup-<版本>-x64.exe`、`Mathlib-Win-Portable-<版本>-x64.exe` 以及绿色解压目录 `win-unpacked/`）。
+构建完成后，安装包位于 `dist/desktop/release/` 目录（包含 `Mathlib-Win-Setup-<版本>-x64.exe`、`latest.yml`、`*.blockmap` 以及解包目录 `win-unpacked/`）。
 
 > 注：仓库 `packaging/` 目录下还保留了来源于上游项目的 `npm/`、`fnos/`、`android/` 等多平台打包配置与脚本，当前 `.github/workflows/packages.yml` 仅启用了 Windows x64 桌面端构建与 Release 上传。

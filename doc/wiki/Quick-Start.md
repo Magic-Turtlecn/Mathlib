@@ -2,10 +2,7 @@
 
 ## 方式一：Windows 桌面版（推荐，开箱即用）
 
-个人和家庭使用无需安装 Node.js、Docker 或配置任何服务器，直接前往 [Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载：
-
-- **安装版**：`Mathlib-Win-Setup-<版本>-x64.exe`（支持启动自动检测更新）
-- **便携版**：`Mathlib-Win-Portable-<版本>-x64.exe`（解压或单文件直接运行）
+个人和家庭使用无需安装 Node.js、Docker 或配置任何服务器，直接前往 [Releases](https://github.com/Magic-Turtlecn/Mathlib/releases) 下载 Windows 安装版 `Mathlib-Win-Setup-<版本>-x64.exe`（支持启动自动检测更新）。
 
 安装并打开后，系统自动以纯本地单用户免登录模式启动（监听 `127.0.0.1:39300`），直接进入首页 **「录入」** 界面；数据默认保存在 `%APPDATA%\Mathlib\data`。
 

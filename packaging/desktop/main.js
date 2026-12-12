@@ -337,12 +337,12 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
   :root{
     --bg:#ffffff;--fg:#0f172a;--muted:#64748b;--card:#f8fafc;--card-2:#f1f5f9;
     --border:#e2e8f0;--primary:#4f46e5;--primary-hover:#4338ca;--primary-fg:#ffffff;
-    --primary-soft:rgba(79,70,229,.10);--success:#059669;--warn-bg:#fffbeb;--warn-fg:#92400e;--warn-border:#fde68a
+    --primary-soft:rgba(79,70,229,.10);--success:#059669
   }
   @media(prefers-color-scheme:dark){:root{
     --bg:#141418;--fg:#f8fafc;--muted:#94a3b8;--card:#1e1e26;--card-2:#272732;
     --border:#2e2e3a;--primary:#6366f1;--primary-hover:#818cf8;--primary-fg:#ffffff;
-    --primary-soft:rgba(99,102,241,.16);--success:#10b981;--warn-bg:rgba(245,158,11,.12);--warn-fg:#fcd34d;--warn-border:rgba(245,158,11,.3)
+    --primary-soft:rgba(99,102,241,.16);--success:#10b981
   }}
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Microsoft YaHei UI",sans-serif;font-size:13px;line-height:1.5;user-select:none;overflow:hidden}
@@ -371,7 +371,6 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
   .mini-btn{border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:6px;padding:2px 8px;font-size:11px;font-weight:500;cursor:pointer}
   .mini-btn:hover{background:var(--card-2)}
   .path-val{font-family:Consolas,ui-monospace,monospace;font-size:11.5px;word-break:break-all;user-select:text;color:var(--fg);line-height:1.4}
-  .notice-box{background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-fg);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.5}
   .status-line{font-size:12px;font-weight:600;color:var(--primary);min-height:18px}
   .actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:auto;padding-top:2px}
   .btn{border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;transition:background .15s ease,opacity .15s ease}
@@ -420,10 +419,6 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
       </div>
     </div>
     <div class="path-val" id="path-val">—</div>
-  </div>
-
-  <div class="notice-box hidden" id="portable-box">
-    便携版（免安装版）不支持自动静默覆盖升级。请前往 GitHub Releases 下载最新便携版替换使用，您的数据保存在系统应用数据目录中，不会丢失。
   </div>
 
   <div class="status-line hidden" id="status-line"></div>
@@ -484,7 +479,7 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
     currentPhase = s.phase;
     const verRange = s.targetVersion ? 'v' + s.currentVersion + ' → v' + s.targetVersion : '';
     el('subtitle').textContent = verRange ? '版本变化：' + verRange : 'Mathlib 桌面端';
-    el('ver-badge').textContent = s.crossVersion ? '跨版本升级' : (s.phase === 'portable' ? '便携版' : '新版本');
+    el('ver-badge').textContent = s.crossVersion ? '跨版本升级' : '新版本';
     setVisible('ver-badge', Boolean(s.targetVersion));
 
     const btnPrimary = el('btn-primary');
@@ -498,7 +493,6 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
       setVisible('notes-box', true);
       setVisible('progress-section', false);
       setVisible('path-box', true);
-      setVisible('portable-box', false);
       setVisible('status-line', true);
       el('path-label').textContent = '更新包下载目录';
       el('path-val').textContent = s.downloadDir || '—';
@@ -507,24 +501,11 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
       btnPrimary.textContent = '立即下载并自动安装';
       setVisible('btn-secondary', true);
       setVisible('btn-primary', true);
-    } else if (s.phase === 'portable') {
-      el('title').textContent = '发现新版本 v' + s.targetVersion;
-      renderNotes(s.releaseNotesBlocks);
-      setVisible('notes-box', true);
-      setVisible('progress-section', false);
-      setVisible('path-box', false);
-      setVisible('portable-box', true);
-      setVisible('status-line', false);
-      btnSecondary.textContent = '稍后再说';
-      btnPrimary.textContent = '前往 Releases 下载';
-      setVisible('btn-secondary', true);
-      setVisible('btn-primary', true);
     } else if (s.phase === 'downloading') {
       el('title').textContent = '正在下载更新包';
       setVisible('notes-box', false);
       setVisible('progress-section', true);
       setVisible('path-box', true);
-      setVisible('portable-box', false);
       setVisible('status-line', true);
       el('bar').style.width = Math.min(100, Math.max(0, s.percent || 0)) + '%';
       el('progress-text').textContent = (s.percent || 0).toFixed(1) + '% (' + s.transferredMB + ' / ' + s.totalMB + ' MB)';
@@ -542,7 +523,6 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
       setVisible('notes-box', false);
       setVisible('progress-section', true);
       setVisible('path-box', true);
-      setVisible('portable-box', false);
       setVisible('status-line', true);
       el('bar').style.width = '100%';
       el('progress-text').textContent = '100% 下载完成';
@@ -559,7 +539,6 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
       setVisible('notes-box', false);
       setVisible('progress-section', true);
       setVisible('path-box', true);
-      setVisible('portable-box', false);
       setVisible('status-line', true);
       el('bar').style.width = '100%';
       el('progress-text').textContent = '正在覆盖安装';
@@ -579,13 +558,12 @@ const UPDATER_HTML = `<!doctype html><meta charset="utf-8"><title>Mathlib 软件
   el('btn-primary').addEventListener('click', () => {
     if (!api) return;
     if (currentPhase === 'available') api.startDownload();
-    else if (currentPhase === 'portable') api.openReleasePage();
     else if (currentPhase === 'downloaded') api.installNow();
   });
 
   el('btn-secondary').addEventListener('click', () => {
     if (!api) return;
-    if (currentPhase === 'available' || currentPhase === 'portable') api.dismissUpdate();
+    if (currentPhase === 'available') api.dismissUpdate();
     else if (currentPhase === 'downloading') api.hideWindow();
     else if (currentPhase === 'downloaded') api.deferInstall();
   });
@@ -691,7 +669,7 @@ function cleanupInstalledUpdaterPackages({ forceCleanAll = false, retries = 5 } 
 }
 
 function getUpdaterWindowHeightForPhase(phase) {
-    return phase === 'available' || phase === 'portable' ? 470 : 310;
+    return phase === 'available' ? 470 : 310;
 }
 
 function resizeUpdaterWindowForPhase(phase) {
@@ -757,7 +735,7 @@ function showUpdaterWindow() {
     });
     updateWin.on('close', () => {
         if (quitting) return;
-        if (updaterState.phase === 'available' || updaterState.phase === 'portable') {
+        if (updaterState.phase === 'available') {
             updaterState = { ...updaterState, phase: 'idle' };
         } else if (updaterState.phase === 'downloaded') {
             clearInstallCountdown();
@@ -820,11 +798,6 @@ function registerUpdaterIpc() {
         startUpdateDownload();
     });
     ipcMain.on('updater:dismiss', () => {
-        pushUpdaterState({ phase: 'idle' });
-        if (updateWin && !updateWin.isDestroyed()) updateWin.close();
-    });
-    ipcMain.on('updater:open-releases', () => {
-        shell.openExternal('https://github.com/Magic-Turtlecn/Mathlib/releases');
         pushUpdaterState({ phase: 'idle' });
         if (updateWin && !updateWin.isDestroyed()) updateWin.close();
     });
@@ -906,8 +879,6 @@ function setupAutoUpdater() {
     if (!autoUpdater) return;
     registerUpdaterIpc();
 
-    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
-
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = true;
@@ -931,7 +902,7 @@ function setupAutoUpdater() {
         const releaseNotesBlocks = parseReleaseNotesToBlocks(info.releaseNotes);
 
         pushUpdaterState({
-            phase: isPortable ? 'portable' : 'available',
+            phase: 'available',
             currentVersion,
             targetVersion: info.version,
             crossVersion,
@@ -1064,7 +1035,6 @@ function checkForUpdates(manual = false) {
     }
     if (
         updaterState.phase === 'available'
-        || updaterState.phase === 'portable'
         || updaterState.phase === 'downloading'
         || updaterState.phase === 'downloaded'
         || updaterState.phase === 'installing'

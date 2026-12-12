@@ -13,7 +13,7 @@
 
 推送 `v*` 标签后，GitHub Actions 会并行触发两项工作流：
 1. `.github/workflows/release.yml`：调用 `scripts/release-notes.sh` 生成更新日志并创建 GitHub Release。
-2. `.github/workflows/packages.yml`：在 `windows-latest` 构建 `dist/bundle` 与 Windows x64 桌面版（`Mathlib-Win-Setup-<版本>-x64.exe`、`Mathlib-Win-Portable-<版本>-x64.exe`、`latest.yml`、`*.blockmap`）及 `SHA256SUMS.txt`，自动上传至对应 Release。
+2. `.github/workflows/packages.yml`：在 `windows-latest` 构建 `dist/bundle` 与 Windows x64 桌面安装版（`Mathlib-Win-Setup-<版本>-x64.exe`、`latest.yml`、`*.blockmap`）及 `SHA256SUMS.txt`，自动上传至对应 Release。
 
 > 版本号由构建工作流自动从标签（去掉前缀 `v`）提取并传入 `PACKAGE_VERSION`，用于桌面端 `electron-builder` 产物命名与 `electron-updater` 更新检查。
 

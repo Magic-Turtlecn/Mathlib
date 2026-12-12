@@ -1,6 +1,6 @@
 name: Packages
 
-# Windows 桌面安装包构建与发布（NSIS 安装包与便携版）
+# Windows 桌面安装包构建与发布（NSIS 安装包）
 on:
   push:
     tags:

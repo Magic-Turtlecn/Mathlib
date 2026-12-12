@@ -6,6 +6,7 @@ import {
     Axis3d,
     Circle as CircleIcon,
     Compass,
+    FunctionSquare,
     Grid3x3,
     Magnet,
     MapPin,
@@ -23,7 +24,6 @@ import {
     ZoomOut,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
     createDefaultFigureAxes,
     createEmptyFigureSpec,
@@ -35,7 +35,9 @@ import {
 import { DEFAULT_GRID_STEP, FigureCanvas } from "./figure-canvas";
 import { FigureElementEditorDialog } from "./figure-element-editor-dialog";
 import { formatSelectionSummary, removeSelectionFromSpec } from "./figure-spec-mutations";
-import type { FigureSelection, FigureTool } from "./types";
+import { NumericTextInput } from "./numeric-text-input";
+import { PlotFunctionDialog } from "./plot-function-dialog";
+import type { CurveDrawMode, FigureSelection, FigureTool } from "./types";
 
 interface FigureSpecEditorProps {
     value: FigureSpec;
@@ -72,6 +74,9 @@ export function FigureSpecEditor({
     const [tool, setTool] = useState<FigureTool>("select");
     const [toolSession, setToolSession] = useState(0);
     const [segmentStyle, setSegmentStyle] = useState<"solid" | "dashed">("solid");
+    const [curveMode, setCurveMode] = useState<CurveDrawMode>("smooth");
+    const [autoLabelCurve, setAutoLabelCurve] = useState(true);
+    const [plotDialogOpen, setPlotDialogOpen] = useState(false);
     const [showGrid, setShowGrid] = useState(false);
     const [snapToGrid, setSnapToGrid] = useState(false);
     const [zoom, setZoom] = useState<number>(1);
@@ -121,6 +126,22 @@ export function FigureSpecEditor({
             const h = value.height || DEFAULT_FIGURE_HEIGHT;
             handleSpecChange({ ...value, axes: createDefaultFigureAxes(w, h, "full") }, true);
             setSelection({ kind: "axes" });
+        }
+    };
+
+    const handleToggleCurveMode = () => {
+        const nextMode: CurveDrawMode = curveMode === "smooth" ? "parabola" : "smooth";
+        setCurveMode(nextMode);
+        setToolSession((s) => s + 1);
+        if (nextMode === "parabola") {
+            if (!value.axes) {
+                const w = value.width || DEFAULT_FIGURE_WIDTH;
+                const h = value.height || DEFAULT_FIGURE_HEIGHT;
+                handleSpecChange({ ...value, axes: createDefaultFigureAxes(w, h, "full") }, true);
+            }
+            if (!snapToGrid) {
+                setSnapToGrid(true);
+            }
         }
     };
 
@@ -221,6 +242,47 @@ export function FigureSpecEditor({
                             title="切换新绘制线条的实线/虚线样式"
                         >
                             {segmentStyle === "dashed" ? "当前: 虚线" : "当前: 实线"}
+                        </Button>
+                    )}
+
+                    {tool === "add-curve" && (
+                        <>
+                            <Button
+                                type="button"
+                                variant={curveMode === "parabola" ? "secondary" : "outline"}
+                                size="sm"
+                                onClick={handleToggleCurveMode}
+                                className="h-7 px-2 text-xs"
+                                title="切换普通平滑曲线或坐标系多点抛物线拟合"
+                            >
+                                {curveMode === "parabola" ? "模式: 抛物线拟合" : "模式: 平滑曲线"}
+                            </Button>
+                            {curveMode === "parabola" && (
+                                <Button
+                                    type="button"
+                                    variant={autoLabelCurve ? "secondary" : "outline"}
+                                    size="sm"
+                                    onClick={() => setAutoLabelCurve((prev) => !prev)}
+                                    className="h-7 px-2 text-xs"
+                                    title="拟合抛物线时自动添加解析式文本标注"
+                                >
+                                    {autoLabelCurve ? "标式: 开" : "标式: 关"}
+                                </Button>
+                            )}
+                        </>
+                    )}
+
+                    {(tool === "add-curve" || tool === "add-axes") && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setPlotDialogOpen(true)}
+                            className="h-7 px-2 text-xs gap-1 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                            title="输入解析式（如 y = x^2 - 2x）直接生成函数图像"
+                        >
+                            <FunctionSquare className="h-3.5 w-3.5" />
+                            <span>输入解析式</span>
                         </Button>
                     )}
                 </div>
@@ -347,6 +409,8 @@ export function FigureSpecEditor({
                 tool={tool}
                 toolSession={toolSession}
                 segmentStyle={segmentStyle}
+                curveMode={curveMode}
+                autoLabelCurve={autoLabelCurve}
                 showGrid={showGrid}
                 snapToGrid={snapToGrid}
                 gridStep={DEFAULT_GRID_STEP}
@@ -416,43 +480,25 @@ export function FigureSpecEditor({
                         <span>适应图形</span>
                     </Button>
                     <span>画布</span>
-                    <Input
-                        type="number"
+                    <NumericTextInput
                         min={100}
                         max={4000}
-                        value={Math.round(value.width || DEFAULT_FIGURE_WIDTH)}
-                        onChange={(e) =>
-                            handleSpecChange(
-                                {
-                                    ...value,
-                                    width: Math.max(
-                                        100,
-                                        Math.min(4000, Number(e.target.value) || DEFAULT_FIGURE_WIDTH)
-                                    ),
-                                },
-                                false
-                            )
+                        integer
+                        value={value.width || DEFAULT_FIGURE_WIDTH}
+                        onValueChange={(nextWidth) =>
+                            handleSpecChange({ ...value, width: nextWidth }, false)
                         }
                         aria-label="画布宽度"
                         className="h-6 w-14 px-1 text-[11px] font-mono text-center"
                     />
                     <span>×</span>
-                    <Input
-                        type="number"
+                    <NumericTextInput
                         min={100}
                         max={4000}
-                        value={Math.round(value.height || DEFAULT_FIGURE_HEIGHT)}
-                        onChange={(e) =>
-                            handleSpecChange(
-                                {
-                                    ...value,
-                                    height: Math.max(
-                                        100,
-                                        Math.min(4000, Number(e.target.value) || DEFAULT_FIGURE_HEIGHT)
-                                    ),
-                                },
-                                false
-                            )
+                        integer
+                        value={value.height || DEFAULT_FIGURE_HEIGHT}
+                        onValueChange={(nextHeight) =>
+                            handleSpecChange({ ...value, height: nextHeight }, false)
                         }
                         aria-label="画布高度"
                         className="h-6 w-14 px-1 text-[11px] font-mono text-center"
@@ -493,6 +539,20 @@ export function FigureSpecEditor({
                 onChange={handleSpecChange}
                 onDeleted={() => setSelection(null)}
             />
+
+            {/* 输入函数解析式直接绘图的弹窗 */}
+            {plotDialogOpen && (
+                <PlotFunctionDialog
+                    open={plotDialogOpen}
+                    onOpenChange={setPlotDialogOpen}
+                    spec={value}
+                    defaultStyle={segmentStyle}
+                    onApply={(nextSpec, selectCurveIdx) => {
+                        handleSpecChange(nextSpec, true);
+                        setSelection({ kind: "curve", index: selectCurveIdx });
+                    }}
+                />
+            )}
         </>
     );
 }

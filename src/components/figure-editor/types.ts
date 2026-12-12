@@ -8,6 +8,8 @@ export type FigureTool =
     | "add-axes"
     | "add-label";
 
+export type CurveDrawMode = "smooth" | "parabola";
+
 export type FigureSelection =
     | { kind: "point"; index: number }
     | { kind: "segment"; index: number }

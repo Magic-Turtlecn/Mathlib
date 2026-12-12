@@ -635,4 +635,317 @@ describe('FigureSpecEditor 与 FigureEditorDialog', () => {
         expect(latest.width).toBeLessThan(350);
         expect(latest.height).toBeLessThan(320);
     });
+
+    it('支持在坐标系下切换「抛物线拟合」点选生成二次曲线与解析式标注，也支持「输入解析式」直接绘图', async () => {
+        const emptySpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            axes: null,
+            points: [],
+            segments: [],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        let latest = emptySpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(emptySpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        // 1. 选择「画曲线」并切换到「模式: 抛物线拟合」
+        const curveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('画曲线')
+        );
+        expect(curveBtn).toBeTruthy();
+        await act(async () => {
+            curveBtn?.click();
+        });
+
+        const modeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('模式: 平滑曲线')
+        );
+        expect(modeBtn).toBeTruthy();
+        await act(async () => {
+            modeBtn?.click();
+        });
+
+        expect(container.textContent).toContain('模式: 抛物线拟合');
+        // 自动添加默认坐标系并开启网格吸附
+        expect(latest.axes).toBeTruthy();
+        expect(container.textContent).toContain('网格吸附: 开');
+
+        // 模拟在 SVG 上点击 (0,0)、(1,-1)、(2,0) 三个整数刻度点（origin=(160,120), step=20）
+        const svgEl = container.querySelector('svg[viewBox="0 0 320 240"]') as SVGSVGElement;
+        expect(svgEl).toBeTruthy();
+        const originX = latest.axes!.originX;
+        const originY = latest.axes!.originY;
+        const step = latest.axes!.step ?? 20;
+
+        vi.spyOn(svgEl, 'getBoundingClientRect').mockReturnValue({
+            left: 0,
+            top: 0,
+            width: 320,
+            height: 240,
+            right: 320,
+            bottom: 240,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+        });
+
+        const clickMathPoint = async (mx: number, my: number) => {
+            const cx = originX + mx * step;
+            const cy = originY - my * step;
+            await act(async () => {
+                svgEl.dispatchEvent(
+                    new PointerEvent('pointerdown', {
+                        bubbles: true,
+                        button: 0,
+                        clientX: cx,
+                        clientY: cy,
+                    })
+                );
+            });
+        };
+
+        await clickMathPoint(0, 0);
+        await clickMathPoint(1, -1);
+        await clickMathPoint(2, 0);
+
+        expect(container.textContent).toContain('y = x² - 2x');
+        const finishBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('完成拟合')
+        );
+        expect(finishBtn).toBeTruthy();
+        await act(async () => {
+            finishBtn?.click();
+        });
+
+        expect(latest.curves).toHaveLength(1);
+        expect(latest.curves?.[0].mode).toBe('quadratic');
+        expect(latest.labels.some((l) => l.text === 'y = x² - 2x')).toBe(true);
+
+        // 2. 点击「输入解析式」弹窗生成反比例函数 y = 6/x
+        const plotBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('输入解析式')
+        );
+        expect(plotBtn).toBeTruthy();
+        await act(async () => {
+            plotBtn?.click();
+        });
+
+        const formulaInput = document.body.querySelector('input[aria-label="函数解析式"]') as HTMLInputElement;
+        expect(formulaInput).toBeTruthy();
+        const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        await act(async () => {
+            setNativeValue?.call(formulaInput, 'y = 6/x');
+            formulaInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        const submitPlotBtn = Array.from(document.body.querySelectorAll('button')).find(
+            (b) => b.textContent?.trim() === '生成函数图像'
+        );
+        expect(submitPlotBtn).toBeTruthy();
+        await act(async () => {
+            submitPlotBtn?.click();
+        });
+
+        // y = 6/x 有两支，加上前面拟合的 1 条抛物线，共 3 条曲线
+        expect(latest.curves).toHaveLength(3);
+        expect(latest.labels.some((l) => l.text === 'y = 6/x')).toBe(true);
+    });
+
+    it('存在坐标系时即使未开网格吸附也自动吸附整数刻度点；数值输入无增减箭头且支持输入 -8；支持拖拽轴端改变坐标范围', async () => {
+        const axesSpec: FigureSpec = {
+            width: 320,
+            height: 240,
+            axes: {
+                originX: 160,
+                originY: 120,
+                step: 20,
+                xMin: -5,
+                xMax: 5,
+                yMin: -4,
+                yMax: 4,
+                showTicks: true,
+                showTickLabels: true,
+                showGrid: false,
+                xLabel: 'x',
+                yLabel: 'y',
+                originLabel: 'O',
+            },
+            points: [],
+            segments: [],
+            circles: [],
+            arcs: [],
+            curves: [],
+            labels: [],
+        };
+
+        // 1. snapToGrid=false 时仍自动吸附坐标系整数刻度交点，以及沿轴方向的水平线段端点
+        const emptyMap = new Map();
+        const tickSnap = computeSmartSnap(
+            { x: 160 + 2 * 20 + 3, y: 120 - 3 * 20 - 2 },
+            axesSpec,
+            emptyMap,
+            { snapToGrid: false, gridStep: 20 }
+        );
+        expect(tickSnap.kind).toBe('axes-grid');
+        expect(tickSnap.x).toBe(200);
+        expect(tickSnap.y).toBe(60);
+        expect(tickSnap.label).toBe('坐标 (2, 3)');
+
+        const horizTickSnap = computeSmartSnap(
+            { x: 160 + 3 * 20 + 2, y: 121 },
+            axesSpec,
+            emptyMap,
+            {
+                snapToGrid: false,
+                gridStep: 20,
+                originPoint: { x: 160, y: 120 },
+            }
+        );
+        expect(horizTickSnap.kind).toBe('horizontal');
+        expect(horizTickSnap.x).toBe(220);
+        expect(horizTickSnap.y).toBe(120);
+
+        // 2. 渲染编辑器：无任何 type="number" 增减箭头框，且支持拖拽坐标系轴端修改范围
+        let latest = axesSpec;
+        const Controlled = () => {
+            const [spec, setSpec] = useState<FigureSpec>(axesSpec);
+            return (
+                <FigureSpecEditor
+                    value={spec}
+                    onChange={(next) => {
+                        latest = next;
+                        setSpec(next);
+                    }}
+                />
+            );
+        };
+
+        await act(async () => {
+            root.render(<Controlled />);
+        });
+
+        expect(container.querySelectorAll('input[type="number"]')).toHaveLength(0);
+
+        const svgEl = container.querySelector('svg[viewBox="0 0 320 240"]') as SVGSVGElement;
+        expect(svgEl).toBeTruthy();
+        vi.spyOn(svgEl, 'getBoundingClientRect').mockReturnValue({
+            left: 0,
+            top: 0,
+            width: 320,
+            height: 240,
+            right: 320,
+            bottom: 240,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+        });
+
+        // 向左拖拽 xMin 手柄 40px（step=20 -> -2），xMin 从 -5 变为 -7（手柄本身视觉透明无圆圈）
+        const originHandle = container.querySelector('[data-figure-hit="axes-origin"]') as SVGElement;
+        expect(originHandle.getAttribute('fill')).toBe('transparent');
+        expect(originHandle.getAttribute('stroke')).toBe('none');
+        const xMinHandle = container.querySelector('[data-figure-hit="axes-xmin"]') as SVGElement;
+        expect(xMinHandle).toBeTruthy();
+        expect(xMinHandle.getAttribute('fill')).toBe('transparent');
+        expect(xMinHandle.getAttribute('stroke')).toBe('none');
+        await act(async () => {
+            xMinHandle.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 48, clientY: 120 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: 8, clientY: 120 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+        expect(latest.axes?.xMin).toBe(-7);
+
+        // 向右拖拽 xMax 手柄 40px -> xMax 从 5 变为 7
+        const xMaxHandle = container.querySelector('[data-figure-hit="axes-xmax"]') as SVGElement;
+        expect(xMaxHandle).toBeTruthy();
+        await act(async () => {
+            xMaxHandle.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 274, clientY: 120 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: 314, clientY: 120 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+        expect(latest.axes?.xMax).toBe(7);
+
+        // 向上拖拽 yMax 手柄 40px -> yMax 从 4 变为 6
+        const yMaxHandle = container.querySelector('[data-figure-hit="axes-ymax"]') as SVGElement;
+        expect(yMaxHandle).toBeTruthy();
+        await act(async () => {
+            yMaxHandle.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 160, clientY: 26 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, clientX: 160, clientY: -14 })
+            );
+        });
+        await act(async () => {
+            svgEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+        expect(latest.axes?.yMax).toBe(6);
+
+        // 3. 双击坐标轴打开参数弹窗：无任何 type="number" 输入框，且能清空并输入 "-8"
+        const axesX = container.querySelector('[data-figure-hit="axes-x"]') as SVGElement;
+        await act(async () => {
+            axesX.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+
+        expect(document.body.querySelectorAll('input[type="number"]')).toHaveLength(0);
+        const xMinInput = document.body.querySelector('input[aria-label="X 轴最小值"]') as HTMLInputElement;
+        expect(xMinInput).toBeTruthy();
+        const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+
+        await act(async () => {
+            setNativeValue?.call(xMinInput, '');
+            xMinInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(xMinInput.value).toBe('');
+
+        await act(async () => {
+            setNativeValue?.call(xMinInput, '-');
+            xMinInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(xMinInput.value).toBe('-');
+
+        await act(async () => {
+            setNativeValue?.call(xMinInput, '-8');
+            xMinInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(xMinInput.value).toBe('-8');
+        expect(latest.axes?.xMin).toBe(-8);
+    });
 });

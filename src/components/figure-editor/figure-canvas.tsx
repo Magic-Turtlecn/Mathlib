@@ -20,14 +20,17 @@ import {
     type FigurePoint,
     type FigureSpec,
 } from "@/lib/figure-spec";
+import { fitParabolaFromCanvasPoints } from "@/lib/figure-function-plot";
 import { computeSmartSnap, type SnapResult } from "./figure-snap";
-import type { FigureSelection, FigureTool } from "./types";
+import type { CurveDrawMode, FigureSelection, FigureTool } from "./types";
 
 interface FigureCanvasProps {
     spec: FigureSpec;
     tool: FigureTool;
     toolSession?: number;
     segmentStyle: "solid" | "dashed";
+    curveMode?: CurveDrawMode;
+    autoLabelCurve?: boolean;
     showGrid: boolean;
     snapToGrid: boolean;
     gridStep?: number;
@@ -57,6 +60,17 @@ type DragState =
     | { kind: "curve-point"; curveIndex: number; pointIndex: number; recorded: boolean }
     | { kind: "axes-origin"; recorded: boolean }
     | {
+          kind: "axes-range";
+          edge: "xMin" | "xMax" | "yMin" | "yMax";
+          startRaw: { x: number; y: number };
+          startValue: number;
+          recorded: boolean;
+      }
+    | {
+          kind: "axes-scale";
+          recorded: boolean;
+      }
+    | {
           kind: "canvas";
           startClientX: number;
           startClientY: number;
@@ -71,6 +85,7 @@ type PendingToolState = {
     segmentFrom: string | null;
     circleCenter: string | null;
     curvePoints: FigureCurvePoint[];
+    curveFeedback: string | null;
     angleFirst: { index: number; clickPoint: { x: number; y: number } } | null;
     angleFeedback: string | null;
 };
@@ -180,6 +195,8 @@ export function FigureCanvas({
     tool,
     toolSession = 0,
     segmentStyle,
+    curveMode = "smooth",
+    autoLabelCurve = true,
     showGrid,
     snapToGrid,
     gridStep = DEFAULT_GRID_STEP,
@@ -273,6 +290,7 @@ export function FigureCanvas({
         segmentFrom: null,
         circleCenter: null,
         curvePoints: [],
+        curveFeedback: null,
         angleFirst: null,
         angleFeedback: null,
     });
@@ -283,6 +301,7 @@ export function FigureCanvas({
         () => (tool === "add-curve" ? (activePending?.curvePoints ?? []) : []),
         [tool, activePending]
     );
+    const curveFeedback = tool === "add-curve" ? (activePending?.curveFeedback ?? null) : null;
     const pendingAngleFirst = tool === "add-angle" ? (activePending?.angleFirst ?? null) : null;
     const angleFeedback = tool === "add-angle" ? (activePending?.angleFeedback ?? null) : null;
 
@@ -293,6 +312,7 @@ export function FigureCanvas({
                 segmentFrom,
                 circleCenter: null,
                 curvePoints: [],
+                curveFeedback: null,
                 angleFirst: null,
                 angleFeedback: null,
             });
@@ -307,6 +327,7 @@ export function FigureCanvas({
                 segmentFrom: null,
                 circleCenter,
                 curvePoints: [],
+                curveFeedback: null,
                 angleFirst: null,
                 angleFeedback: null,
             });
@@ -326,10 +347,26 @@ export function FigureCanvas({
                     segmentFrom: null,
                     circleCenter: null,
                     curvePoints,
+                    curveFeedback: null,
                     angleFirst: null,
                     angleFeedback: null,
                 };
             });
+        },
+        [toolSession]
+    );
+
+    const setCurveFeedback = useCallback(
+        (feedback: string | null) => {
+            setPendingState((prev) => ({
+                session: toolSession,
+                segmentFrom: null,
+                circleCenter: null,
+                curvePoints: prev.session === toolSession ? prev.curvePoints : [],
+                curveFeedback: feedback,
+                angleFirst: null,
+                angleFeedback: null,
+            }));
         },
         [toolSession]
     );
@@ -341,6 +378,7 @@ export function FigureCanvas({
                 segmentFrom: null,
                 circleCenter: null,
                 curvePoints: [],
+                curveFeedback: null,
                 angleFirst,
                 angleFeedback: prev.session === toolSession ? prev.angleFeedback : null,
             }));
@@ -355,6 +393,7 @@ export function FigureCanvas({
                 segmentFrom: null,
                 circleCenter: null,
                 curvePoints: [],
+                curveFeedback: null,
                 angleFirst: prev.session === toolSession ? prev.angleFirst : null,
                 angleFeedback: feedback,
             }));
@@ -454,7 +493,35 @@ export function FigureCanvas({
         ]
     );
 
+    const isParabolaMode = tool === "add-curve" && curveMode === "parabola" && Boolean(spec.axes);
+
     const finishPendingCurve = useCallback(() => {
+        if (isParabolaMode && spec.axes) {
+            if (pendingCurvePoints.length < 3) {
+                setCurveFeedback("抛物线拟合至少需要点击 3 个点");
+                return;
+            }
+            const fit = fitParabolaFromCanvasPoints(pendingCurvePoints, spec.axes, segmentStyle);
+            if (!fit.ok) {
+                setCurveFeedback("请点击至少 3 个不同横坐标的点以拟合抛物线");
+                return;
+            }
+            if (fit.curves.length === 0) {
+                setCurveFeedback("拟合抛物线超出当前坐标系可视范围");
+                return;
+            }
+            const existingCurves = spec.curves ?? [];
+            const nextCurves = [...existingCurves, ...fit.curves];
+            const nextLabels =
+                autoLabelCurve && fit.suggestedLabel
+                    ? [...spec.labels, fit.suggestedLabel]
+                    : spec.labels;
+            onChange({ ...spec, curves: nextCurves, labels: nextLabels }, true);
+            onSelect({ kind: "curve", index: existingCurves.length });
+            setPendingCurvePoints([]);
+            return;
+        }
+
         if (pendingCurvePoints.length < 2) {
             setPendingCurvePoints([]);
             return;
@@ -470,7 +537,17 @@ export function FigureCanvas({
         onChange({ ...spec, curves: nextCurves }, true);
         onSelect({ kind: "curve", index: nextCurves.length - 1 });
         setPendingCurvePoints([]);
-    }, [pendingCurvePoints, spec, segmentStyle, onChange, onSelect, setPendingCurvePoints]);
+    }, [
+        isParabolaMode,
+        pendingCurvePoints,
+        spec,
+        segmentStyle,
+        autoLabelCurve,
+        onChange,
+        onSelect,
+        setPendingCurvePoints,
+        setCurveFeedback,
+    ]);
 
     // 按 Enter 完成当前曲线，按 Escape 取消未完成操作
     useEffect(() => {
@@ -857,6 +934,51 @@ export function FigureCanvas({
                 return;
             }
 
+            if (dragging.kind === "axes-range" && spec.axes) {
+                const raw = toRawSvgCoords(clientX, clientY);
+                const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
+                const shouldRecord = !dragRecordedRef.current;
+                let nextVal = dragging.startValue;
+                if (dragging.edge === "xMin") {
+                    nextVal = Math.min(0, dragging.startValue + Math.round((raw.x - dragging.startRaw.x) / step));
+                } else if (dragging.edge === "xMax") {
+                    nextVal = Math.max(1, dragging.startValue + Math.round((raw.x - dragging.startRaw.x) / step));
+                } else if (dragging.edge === "yMin") {
+                    nextVal = Math.min(0, dragging.startValue + Math.round((dragging.startRaw.y - raw.y) / step));
+                } else if (dragging.edge === "yMax") {
+                    nextVal = Math.max(1, dragging.startValue + Math.round((dragging.startRaw.y - raw.y) / step));
+                }
+                if (nextVal !== spec.axes[dragging.edge]) {
+                    if (shouldRecord) dragRecordedRef.current = true;
+                    onChange(
+                        { ...spec, axes: { ...spec.axes, [dragging.edge]: nextVal } },
+                        shouldRecord
+                    );
+                }
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+                return;
+            }
+
+            if (dragging.kind === "axes-scale" && spec.axes) {
+                const raw = toRawSvgCoords(clientX, clientY);
+                const xMax = Math.max(1, Math.round(spec.axes.xMax));
+                const yMax = Math.max(1, Math.round(spec.axes.yMax));
+                const stepX = (raw.x - spec.axes.originX) / xMax;
+                const stepY = (spec.axes.originY - raw.y) / yMax;
+                const nextStep = Math.max(8, Math.min(80, Math.round((stepX + stepY) / 2)));
+                const shouldRecord = !dragRecordedRef.current;
+                if (nextStep !== (spec.axes.step ?? 20)) {
+                    if (shouldRecord) dragRecordedRef.current = true;
+                    onChange({ ...spec, axes: { ...spec.axes, step: nextStep } }, shouldRecord);
+                }
+                if (!dragging.recorded) {
+                    setDragging({ ...dragging, recorded: true });
+                }
+                return;
+            }
+
             const { snap } = computePosAndSnap(clientX, clientY);
             const pos = { x: snap.x, y: snap.y };
             const shouldRecord = !dragRecordedRef.current;
@@ -904,7 +1026,12 @@ export function FigureCanvas({
     );
 
     const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-        if (dragging?.kind === "canvas" || dragging?.kind === "point-label") {
+        if (
+            dragging?.kind === "canvas" ||
+            dragging?.kind === "point-label" ||
+            dragging?.kind === "axes-range" ||
+            dragging?.kind === "axes-scale"
+        ) {
             setHoverCoord(null);
             setHoverSnap(null);
             processDragMove(e.clientX, e.clientY);
@@ -963,11 +1090,31 @@ export function FigureCanvas({
     const pendingFromPoint = pendingSegmentFrom ? pointMap.get(pendingSegmentFrom) : undefined;
     const pendingCirclePt = pendingCircleCenter ? pointMap.get(pendingCircleCenter) : undefined;
 
+    const previewParabola = useMemo(() => {
+        if (!isParabolaMode || !spec.axes || pendingCurvePoints.length < 2) return null;
+        const ptsWithHover = hoverCoord
+            ? [...pendingCurvePoints, hoverCoord]
+            : pendingCurvePoints;
+        let fit =
+            ptsWithHover.length >= 3
+                ? fitParabolaFromCanvasPoints(ptsWithHover, spec.axes, segmentStyle)
+                : null;
+        if ((!fit || !fit.ok) && pendingCurvePoints.length >= 3) {
+            fit = fitParabolaFromCanvasPoints(pendingCurvePoints, spec.axes, segmentStyle);
+        }
+        if (!fit || !fit.ok || fit.curves.length === 0) return null;
+        const paths = fit.curves
+            .map((cv) => buildCurvePathD(cv))
+            .filter((d): d is string => Boolean(d));
+        if (paths.length === 0) return null;
+        return { paths, formulaText: fit.formulaText };
+    }, [isParabolaMode, spec.axes, pendingCurvePoints, hoverCoord, segmentStyle]);
+
     const previewCurveD = useMemo(() => {
-        if (tool !== "add-curve" || pendingCurvePoints.length === 0) return null;
+        if (tool !== "add-curve" || pendingCurvePoints.length === 0 || previewParabola) return null;
         const pts = hoverCoord ? [...pendingCurvePoints, hoverCoord] : pendingCurvePoints;
         return buildCurvePathD({ points: pts, mode: "smooth", style: segmentStyle });
-    }, [tool, pendingCurvePoints, hoverCoord, segmentStyle]);
+    }, [tool, pendingCurvePoints, hoverCoord, segmentStyle, previewParabola]);
 
     const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
         if (!onZoomChange || (!e.ctrlKey && !e.metaKey)) return;
@@ -1054,7 +1201,8 @@ export function FigureCanvas({
                     onPointerMove={handlePointerMove}
                     onPointerUp={stopDragging}
                     onDoubleClick={() => {
-                        if (tool === "add-curve" && pendingCurvePoints.length >= 2) {
+                        const minPts = isParabolaMode ? 3 : 2;
+                        if (tool === "add-curve" && pendingCurvePoints.length >= minPts) {
                             finishPendingCurve();
                         }
                     }}
@@ -1186,10 +1334,40 @@ export function FigureCanvas({
                                 y1={axesPrimitives.xAxis.y1}
                                 x2={axesPrimitives.xAxis.x2}
                                 y2={axesPrimitives.xAxis.y2}
+                                stroke="transparent"
+                                strokeWidth={12}
+                                data-figure-hit="axes-x"
+                                className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
+                                onPointerDown={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                }}
+                                onDoubleClick={(e) => {
+                                    if (tool !== "select") return;
+                                    e.stopPropagation();
+                                    onSelect({ kind: "axes" });
+                                    onEditElement?.({ kind: "axes" });
+                                }}
+                            />
+                            <line
+                                x1={axesPrimitives.xAxis.x1}
+                                y1={axesPrimitives.xAxis.y1}
+                                x2={axesPrimitives.xAxis.x2}
+                                y2={axesPrimitives.xAxis.y2}
                                 stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
                                 strokeWidth={1.6}
                                 markerEnd="url(#editor-arrow)"
-                                data-figure-hit="axes-x"
+                                className="pointer-events-none"
+                            />
+                            <line
+                                x1={axesPrimitives.yAxis.x1}
+                                y1={axesPrimitives.yAxis.y1}
+                                x2={axesPrimitives.yAxis.x2}
+                                y2={axesPrimitives.yAxis.y2}
+                                stroke="transparent"
+                                strokeWidth={12}
+                                data-figure-hit="axes-y"
                                 className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
                                 onPointerDown={(e) => {
                                     if (tool !== "select") return;
@@ -1211,19 +1389,7 @@ export function FigureCanvas({
                                 stroke={selection?.kind === "axes" ? "#059669" : "#000000"}
                                 strokeWidth={1.6}
                                 markerEnd="url(#editor-arrow)"
-                                data-figure-hit="axes-y"
-                                className={tool === "select" ? "cursor-pointer" : "pointer-events-none"}
-                                onPointerDown={(e) => {
-                                    if (tool !== "select") return;
-                                    e.stopPropagation();
-                                    onSelect({ kind: "axes" });
-                                }}
-                                onDoubleClick={(e) => {
-                                    if (tool !== "select") return;
-                                    e.stopPropagation();
-                                    onSelect({ kind: "axes" });
-                                    onEditElement?.({ kind: "axes" });
-                                }}
+                                className="pointer-events-none"
                             />
                             {axesPrimitives.ticks.map((tk, i) => (
                                 <line
@@ -1266,33 +1432,129 @@ export function FigureCanvas({
                                     {al.text}
                                 </text>
                             ))}
-                            {tool === "select" && (
-                                <circle
-                                    cx={spec.axes.originX}
-                                    cy={spec.axes.originY}
-                                    r={7}
-                                    fill={
-                                        selection?.kind === "axes"
-                                            ? "rgba(16, 185, 129, 0.22)"
-                                            : "rgba(99, 102, 241, 0.14)"
-                                    }
-                                    stroke={selection?.kind === "axes" ? "#059669" : "#6366f1"}
-                                    strokeWidth={1.2}
-                                    strokeDasharray="2,2"
-                                    data-figure-hit="axes-origin"
-                                    className="cursor-grab active:cursor-grabbing"
-                                    onPointerDown={(e) => {
-                                        e.stopPropagation();
-                                        dragRecordedRef.current = false;
-                                        onSelect({ kind: "axes" });
-                                        setDragging({ kind: "axes-origin", recorded: false });
-                                    }}
-                                    onDoubleClick={(e) => {
-                                        e.stopPropagation();
-                                        onSelect({ kind: "axes" });
-                                        onEditElement?.({ kind: "axes" });
-                                    }}
-                                />
+                            {tool === "select" && spec.axes && (
+                                <>
+                                    <circle
+                                        cx={spec.axes.originX}
+                                        cy={spec.axes.originY}
+                                        r={9}
+                                        fill="transparent"
+                                        stroke="none"
+                                        data-figure-hit="axes-origin"
+                                        className="cursor-grab active:cursor-grabbing"
+                                        onPointerDown={(e) => {
+                                            e.stopPropagation();
+                                            dragRecordedRef.current = false;
+                                            onSelect({ kind: "axes" });
+                                            setDragging({ kind: "axes-origin", recorded: false });
+                                        }}
+                                        onDoubleClick={(e) => {
+                                            e.stopPropagation();
+                                            onSelect({ kind: "axes" });
+                                            onEditElement?.({ kind: "axes" });
+                                        }}
+                                    >
+                                        <title>拖拽移动坐标原点，双击编辑坐标系参数</title>
+                                    </circle>
+
+                                    {/* 4 个轴端手柄：直接拖拽即可扩展或收缩 X/Y 轴刻度范围 */}
+                                    {(
+                                        [
+                                            {
+                                                edge: "xMin" as const,
+                                                cx: Math.min(axesPrimitives.xAxis.x1, spec.axes.originX - 14),
+                                                cy: axesPrimitives.xAxis.y1,
+                                                cursor: "cursor-ew-resize",
+                                                hit: "axes-xmin",
+                                                title: "左右拖拽调整 X 轴负半轴范围",
+                                            },
+                                            {
+                                                edge: "xMax" as const,
+                                                cx: axesPrimitives.xAxis.x2,
+                                                cy: axesPrimitives.xAxis.y2,
+                                                cursor: "cursor-ew-resize",
+                                                hit: "axes-xmax",
+                                                title: "左右拖拽调整 X 轴正半轴范围",
+                                            },
+                                            {
+                                                edge: "yMin" as const,
+                                                cx: axesPrimitives.yAxis.x1,
+                                                cy: Math.max(axesPrimitives.yAxis.y1, spec.axes.originY + 14),
+                                                cursor: "cursor-ns-resize",
+                                                hit: "axes-ymin",
+                                                title: "上下拖拽调整 Y 轴负半轴范围",
+                                            },
+                                            {
+                                                edge: "yMax" as const,
+                                                cx: axesPrimitives.yAxis.x2,
+                                                cy: axesPrimitives.yAxis.y2,
+                                                cursor: "cursor-ns-resize",
+                                                hit: "axes-ymax",
+                                                title: "上下拖拽调整 Y 轴正半轴范围",
+                                            },
+                                        ]
+                                    ).map((handle) => (
+                                        <circle
+                                            key={handle.hit}
+                                            cx={handle.cx}
+                                            cy={handle.cy}
+                                            r={9}
+                                            fill="transparent"
+                                            stroke="none"
+                                            data-figure-hit={handle.hit}
+                                            className={handle.cursor}
+                                            onPointerDown={(e) => {
+                                                if (!spec.axes) return;
+                                                e.stopPropagation();
+                                                dragRecordedRef.current = false;
+                                                const raw = toRawSvgCoords(e.clientX, e.clientY);
+                                                onSelect({ kind: "axes" });
+                                                setDragging({
+                                                    kind: "axes-range",
+                                                    edge: handle.edge,
+                                                    startRaw: raw,
+                                                    startValue: spec.axes[handle.edge],
+                                                    recorded: false,
+                                                });
+                                            }}
+                                        >
+                                            <title>{handle.title}</title>
+                                        </circle>
+                                    ))}
+
+                                    {/* 选中坐标系时在右上角提供单位步长（整体大小）缩放手柄 */}
+                                    {selection?.kind === "axes" && (
+                                        <rect
+                                            x={
+                                                spec.axes.originX +
+                                                Math.max(1, Math.round(spec.axes.xMax)) *
+                                                    Math.max(8, Math.min(80, spec.axes.step ?? 20)) -
+                                                4.5
+                                            }
+                                            y={
+                                                spec.axes.originY -
+                                                Math.max(1, Math.round(spec.axes.yMax)) *
+                                                    Math.max(8, Math.min(80, spec.axes.step ?? 20)) -
+                                                4.5
+                                            }
+                                            width={9}
+                                            height={9}
+                                            rx={2}
+                                            fill="#10b981"
+                                            stroke="#ffffff"
+                                            strokeWidth={1.2}
+                                            data-figure-hit="axes-scale"
+                                            className="cursor-nwse-resize"
+                                            onPointerDown={(e) => {
+                                                e.stopPropagation();
+                                                dragRecordedRef.current = false;
+                                                setDragging({ kind: "axes-scale", recorded: false });
+                                            }}
+                                        >
+                                            <title>斜向拖拽缩放坐标系单位刻度大小 (step)</title>
+                                        </rect>
+                                    )}
+                                </>
                             )}
                         </g>
                     )}
@@ -1321,6 +1583,30 @@ export function FigureCanvas({
                                                 fill="#10b981"
                                             />
                                         )}
+                                </>
+                            )}
+                            {hoverSnap?.kind === "axes-grid" && spec.axes && (
+                                <>
+                                    <line
+                                        x1={hoverCoord.x}
+                                        y1={hoverCoord.y}
+                                        x2={hoverCoord.x}
+                                        y2={spec.axes.originY}
+                                        stroke="#10b981"
+                                        strokeWidth={1.2}
+                                        strokeDasharray="3,3"
+                                        opacity={0.6}
+                                    />
+                                    <line
+                                        x1={hoverCoord.x}
+                                        y1={hoverCoord.y}
+                                        x2={spec.axes.originX}
+                                        y2={hoverCoord.y}
+                                        stroke="#10b981"
+                                        strokeWidth={1.2}
+                                        strokeDasharray="3,3"
+                                        opacity={0.6}
+                                    />
                                 </>
                             )}
                             <circle
@@ -1488,9 +1774,19 @@ export function FigureCanvas({
                         );
                     })}
 
-                    {/* 正在绘制中的曲线预览 */}
+                    {/* 正在绘制中的曲线 / 拟合抛物线预览 */}
                     {tool === "add-curve" && pendingCurvePoints.length > 0 && (
                         <g className="pointer-events-none">
+                            {previewParabola?.paths.map((pd, pIdx) => (
+                                <path
+                                    key={`preview-pb-${pIdx}`}
+                                    d={pd}
+                                    fill="none"
+                                    stroke="#059669"
+                                    strokeWidth={2}
+                                    strokeDasharray={segmentStyle === "dashed" ? "5,4" : "4,3"}
+                                />
+                            ))}
                             {previewCurveD && (
                                 <path
                                     d={previewCurveD}
@@ -1789,8 +2085,9 @@ export function FigureCanvas({
                     <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-lg border bg-background/95 px-2 py-1 shadow-sm">
                         <span className="text-[11px] text-muted-foreground mr-1">
                             已取 {pendingCurvePoints.length} 点
+                            {previewParabola ? ` · ${previewParabola.formulaText}` : ""}
                         </span>
-                        {pendingCurvePoints.length >= 2 && (
+                        {pendingCurvePoints.length >= (isParabolaMode ? 3 : 2) && (
                             <Button
                                 type="button"
                                 size="sm"
@@ -1798,7 +2095,7 @@ export function FigureCanvas({
                                 className="h-6 px-2 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
                             >
                                 <Check className="h-3 w-3" />
-                                完成曲线
+                                {isParabolaMode ? "完成拟合" : "完成曲线"}
                             </Button>
                         )}
                         <Button
@@ -1817,7 +2114,7 @@ export function FigureCanvas({
             {/* 操作提示与当前坐标 / 吸附状态 */}
             <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
                 <span>
-                    {tool === "select" && "提示：拖拽点、点字母、坐标系原点、曲线或文本；拖拽空白处可移动画布，双击元素可修改参数，Delete 删除选中项。"}
+                    {tool === "select" && "提示：拖拽点、点字母、坐标系原点或轴端手柄（可调范围）与曲线/文本；拖拽空白处可移动画布，双击元素改参数，Delete 删除。"}
                     {tool === "add-point" && "点击画布任意位置添加新顶点（支持吸附线段/中点/圆周/网格）。"}
                     {tool === "add-segment" &&
                         (pendingSegmentFrom
@@ -1832,9 +2129,13 @@ export function FigureCanvas({
                             ? `已选圆心「${pendingCircleCenter}」，请点击圆周位置确定半径。`
                             : "点击已有顶点或空白处确定圆心。")}
                     {tool === "add-curve" &&
-                        (pendingCurvePoints.length >= 2
+                        (isParabolaMode
+                            ? pendingCurvePoints.length >= 3
+                                ? "已满足 3 点拟合条件：可继续点选更多点，双击画布 / 按 Enter / 点「完成拟合」生成抛物线。"
+                                : "抛物线拟合：在坐标系上顺次点击 ≥3 个点（建议点击整数刻度点），自动拟合 y = ax² + bx + c。"
+                            : pendingCurvePoints.length >= 2
                             ? "继续点击添加曲线经过点，双击画布或按 Enter / 点「完成曲线」结束。"
-                            : "依次点击曲线经过的 2 个及以上点（如抛物线左点、顶点、右点）。")}
+                            : "依次点击曲线经过的 2 个及以上点（或切换「抛物线拟合」/「输入解析式」）。")}
                     {tool === "add-axes" && "点击画布任意位置放置（或移动）平面直角坐标系原点；双击坐标轴可改刻度。"}
                     {tool === "add-label" && "点击画布任意位置添加文本标注，随后可直接编辑文字与数学符号。"}
                 </span>
@@ -1842,6 +2143,11 @@ export function FigureCanvas({
                     {tool === "add-angle" && angleFeedback && (
                         <span className="rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-sans font-medium">
                             {angleFeedback}
+                        </span>
+                    )}
+                    {tool === "add-curve" && curveFeedback && (
+                        <span className="rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-sans font-medium">
+                            {curveFeedback}
                         </span>
                     )}
                     {hoverSnap?.label && (

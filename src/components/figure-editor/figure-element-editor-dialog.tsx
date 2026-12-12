@@ -14,6 +14,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { fitParabolaFromCanvasPoints } from "@/lib/figure-function-plot";
 import {
     computePointAtLengthAndAngle,
     computeSegmentLengthAndAngle,
@@ -30,6 +31,7 @@ import {
     type FigureSpec,
 } from "@/lib/figure-spec";
 import { removeSelectionFromSpec, renamePointInSpec } from "./figure-spec-mutations";
+import { NumericTextInput } from "./numeric-text-input";
 import type { FigureSelection } from "./types";
 
 interface FigureElementEditorDialogProps {
@@ -106,9 +108,6 @@ function FigureElementEditorBody({
         if (!p1 || !p2) return "";
         return String(Math.round(computeSegmentLengthAndAngle(p1, p2).angleDeg * 10) / 10);
     });
-    const [axesStepDraft, setAxesStepDraft] = useState(() =>
-        String(Math.round(activeAxes?.step ?? 20))
-    );
 
     const pointNameInputRef = useRef<HTMLInputElement | null>(null);
     const labelTextInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,20 +218,6 @@ function FigureElementEditorBody({
         onChange({ ...spec, axes: { ...spec.axes, ...fields } }, true);
     };
 
-    const commitAxesStepDraft = (rawValue: string) => {
-        if (!activeAxes) return;
-        const parsed = Number(rawValue);
-        if (rawValue.trim() === "" || !Number.isFinite(parsed)) {
-            setAxesStepDraft(String(Math.round(activeAxes.step ?? 20)));
-            return;
-        }
-        const clamped = Math.max(8, Math.min(80, Math.round(parsed * 10) / 10));
-        setAxesStepDraft(String(clamped));
-        if (clamped !== (activeAxes.step ?? 20)) {
-            updateAxes({ step: clamped });
-        }
-    };
-
     const handleInsertSymbolToLabel = (snippet: string) => {
         if (target.kind !== "label" || !activeLabel) return;
         const input = labelTextInputRef.current;
@@ -283,20 +268,20 @@ function FigureElementEditorBody({
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">X 坐标</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activePoint.x * 10) / 10}
-                                onChange={(e) => updatePoint({ x: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activePoint.x}
+                                onValueChange={(x) => updatePoint({ x })}
                                 aria-label="编辑点 X 坐标"
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">Y 坐标</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activePoint.y * 10) / 10}
-                                onChange={(e) => updatePoint({ y: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activePoint.y}
+                                onValueChange={(y) => updatePoint({ y })}
                                 aria-label="编辑点 Y 坐标"
                                 className="h-8 font-mono text-xs"
                             />
@@ -386,17 +371,12 @@ function FigureElementEditorBody({
                         </Button>
                         <label className="flex items-center gap-1.5 ml-auto">
                             <span className="text-[11px] text-muted-foreground">线宽</span>
-                            <Input
-                                type="number"
+                            <NumericTextInput
                                 min={1}
                                 max={6}
-                                step={0.5}
+                                decimals={1}
                                 value={activeSegment.strokeWidth ?? 2}
-                                onChange={(e) =>
-                                    updateSegment({
-                                        strokeWidth: Math.max(1, Math.min(6, Number(e.target.value) || 2)),
-                                    })
-                                }
+                                onValueChange={(strokeWidth) => updateSegment({ strokeWidth })}
                                 aria-label="线段线宽"
                                 className="h-8 w-16 font-mono text-xs"
                             />
@@ -422,8 +402,8 @@ function FigureElementEditorBody({
                                 <label className="flex-1 space-y-1">
                                     <span className="text-[11px] text-muted-foreground">长度 (px)</span>
                                     <Input
-                                        type="number"
-                                        min={1}
+                                        type="text"
+                                        inputMode="decimal"
                                         value={segLengthDraft}
                                         onChange={(e) => setSegLengthDraft(e.target.value)}
                                         aria-label="线段目标长度"
@@ -433,7 +413,8 @@ function FigureElementEditorBody({
                                 <label className="flex-1 space-y-1">
                                     <span className="text-[11px] text-muted-foreground">倾角 (°)</span>
                                     <Input
-                                        type="number"
+                                        type="text"
+                                        inputMode="decimal"
                                         value={segAngleDraft}
                                         onChange={(e) => setSegAngleDraft(e.target.value)}
                                         aria-label="线段目标角度"
@@ -476,16 +457,11 @@ function FigureElementEditorBody({
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">半径 R (px)</span>
-                            <Input
-                                type="number"
+                            <NumericTextInput
                                 min={1}
-                                value={Math.round((activeCircle.r ?? 50) * 10) / 10}
-                                onChange={(e) =>
-                                    updateCircle({
-                                        r: Math.max(1, Number(e.target.value) || 1),
-                                        through: undefined,
-                                    })
-                                }
+                                decimals={1}
+                                value={activeCircle.r ?? 50}
+                                onValueChange={(r) => updateCircle({ r, through: undefined })}
                                 aria-label="圆半径"
                                 className="h-8 font-mono text-xs"
                             />
@@ -496,19 +472,19 @@ function FigureElementEditorBody({
                         <div className="grid grid-cols-2 gap-2">
                             <label className="space-y-1">
                                 <span className="text-[11px] text-muted-foreground">圆心 X</span>
-                                <Input
-                                    type="number"
-                                    value={Math.round(activeCircle.cx ?? width / 2)}
-                                    onChange={(e) => updateCircle({ cx: Number(e.target.value) || 0 })}
+                                <NumericTextInput
+                                    decimals={1}
+                                    value={activeCircle.cx ?? width / 2}
+                                    onValueChange={(cx) => updateCircle({ cx })}
                                     className="h-8 font-mono text-xs"
                                 />
                             </label>
                             <label className="space-y-1">
                                 <span className="text-[11px] text-muted-foreground">圆心 Y</span>
-                                <Input
-                                    type="number"
-                                    value={Math.round(activeCircle.cy ?? height / 2)}
-                                    onChange={(e) => updateCircle({ cy: Number(e.target.value) || 0 })}
+                                <NumericTextInput
+                                    decimals={1}
+                                    value={activeCircle.cy ?? height / 2}
+                                    onValueChange={(cy) => updateCircle({ cy })}
                                     className="h-8 font-mono text-xs"
                                 />
                             </label>
@@ -568,13 +544,11 @@ function FigureElementEditorBody({
                             <span className="text-[11px] text-muted-foreground">
                                 {activeArc.rightAngle ? "直角边长 (px)" : "圆弧半径 (px)"}
                             </span>
-                            <Input
-                                type="number"
+                            <NumericTextInput
                                 min={1}
-                                value={Math.round((activeArc.r ?? 20) * 10) / 10}
-                                onChange={(e) =>
-                                    updateArc({ r: Math.max(1, Number(e.target.value) || 1) })
-                                }
+                                decimals={1}
+                                value={activeArc.r ?? 20}
+                                onValueChange={(r) => updateArc({ r })}
                                 aria-label="圆弧半径"
                                 className="h-8 font-mono text-xs"
                             />
@@ -585,19 +559,19 @@ function FigureElementEditorBody({
                         <div className="grid grid-cols-2 gap-2">
                             <label className="space-y-1">
                                 <span className="text-[11px] text-muted-foreground">圆心 X</span>
-                                <Input
-                                    type="number"
-                                    value={Math.round(activeArc.cx ?? width / 2)}
-                                    onChange={(e) => updateArc({ cx: Number(e.target.value) || 0 })}
+                                <NumericTextInput
+                                    decimals={1}
+                                    value={activeArc.cx ?? width / 2}
+                                    onValueChange={(cx) => updateArc({ cx })}
                                     className="h-8 font-mono text-xs"
                                 />
                             </label>
                             <label className="space-y-1">
                                 <span className="text-[11px] text-muted-foreground">圆心 Y</span>
-                                <Input
-                                    type="number"
-                                    value={Math.round(activeArc.cy ?? height / 2)}
-                                    onChange={(e) => updateArc({ cy: Number(e.target.value) || 0 })}
+                                <NumericTextInput
+                                    decimals={1}
+                                    value={activeArc.cy ?? height / 2}
+                                    onValueChange={(cy) => updateArc({ cy })}
                                     className="h-8 font-mono text-xs"
                                 />
                             </label>
@@ -607,20 +581,20 @@ function FigureElementEditorBody({
                     <div className="grid grid-cols-2 gap-2">
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">起始角 (°)</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeArc.startAngle * 10) / 10}
-                                onChange={(e) => updateArc({ startAngle: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeArc.startAngle}
+                                onValueChange={(startAngle) => updateArc({ startAngle })}
                                 aria-label="弧起始角"
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">结束角 (°)</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeArc.endAngle * 10) / 10}
-                                onChange={(e) => updateArc({ endAngle: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeArc.endAngle}
+                                onValueChange={(endAngle) => updateArc({ endAngle })}
                                 aria-label="弧结束角"
                                 className="h-8 font-mono text-xs"
                             />
@@ -695,6 +669,34 @@ function FigureElementEditorBody({
                         >
                             {activeCurve.arrow ? "↗ 箭头" : "无箭头"}
                         </Button>
+                        {spec.axes && activeCurve.points.length >= 3 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    if (!spec.axes) return;
+                                    const fit = fitParabolaFromCanvasPoints(
+                                        activeCurve.points,
+                                        spec.axes,
+                                        activeCurve.style ?? "solid"
+                                    );
+                                    if (!fit.ok || fit.curves.length === 0) return;
+                                    const currentCurves = [...(spec.curves ?? [])];
+                                    currentCurves.splice(target.index, 1, ...fit.curves);
+                                    const nextLabels =
+                                        fit.suggestedLabel &&
+                                        !spec.labels.some((l) => l.text === fit.suggestedLabel!.text)
+                                            ? [...spec.labels, fit.suggestedLabel]
+                                            : spec.labels;
+                                    onChange({ ...spec, curves: currentCurves, labels: nextLabels }, true);
+                                    onClose();
+                                }}
+                                className="h-8 text-xs border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                            >
+                                拟合抛物线并标注
+                            </Button>
+                        )}
                     </div>
 
                     <div className="space-y-1.5">
@@ -727,23 +729,23 @@ function FigureElementEditorBody({
                             {activeCurve.points.map((cpt, pIdx) => (
                                 <div key={`edit-cpt-${pIdx}`} className="flex items-center gap-2 rounded-md border bg-muted/20 px-2 py-1">
                                     <span className="font-mono text-[11px] text-muted-foreground w-6">P{pIdx + 1}</span>
-                                    <Input
-                                        type="number"
-                                        value={Math.round(cpt.x)}
-                                        onChange={(e) => {
+                                    <NumericTextInput
+                                        decimals={1}
+                                        value={cpt.x}
+                                        onValueChange={(x) => {
                                             const nextPts = activeCurve.points.map((p, i) =>
-                                                i === pIdx ? { ...p, x: Number(e.target.value) || 0 } : p
+                                                i === pIdx ? { ...p, x } : p
                                             );
                                             updateCurve({ points: nextPts });
                                         }}
                                         className="h-7 font-mono text-xs"
                                     />
-                                    <Input
-                                        type="number"
-                                        value={Math.round(cpt.y)}
-                                        onChange={(e) => {
+                                    <NumericTextInput
+                                        decimals={1}
+                                        value={cpt.y}
+                                        onValueChange={(y) => {
                                             const nextPts = activeCurve.points.map((p, i) =>
-                                                i === pIdx ? { ...p, y: Number(e.target.value) || 0 } : p
+                                                i === pIdx ? { ...p, y } : p
                                             );
                                             updateCurve({ points: nextPts });
                                         }}
@@ -799,34 +801,30 @@ function FigureElementEditorBody({
                     <div className="grid grid-cols-3 gap-2">
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">X 坐标</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeLabel.x)}
-                                onChange={(e) => updateLabel({ x: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeLabel.x}
+                                onValueChange={(x) => updateLabel({ x })}
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">Y 坐标</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeLabel.y)}
-                                onChange={(e) => updateLabel({ y: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeLabel.y}
+                                onValueChange={(y) => updateLabel({ y })}
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">字号</span>
-                            <Input
-                                type="number"
+                            <NumericTextInput
                                 min={8}
                                 max={36}
-                                value={Math.round(activeLabel.fontSize || 14)}
-                                onChange={(e) =>
-                                    updateLabel({
-                                        fontSize: Math.max(8, Math.min(36, Number(e.target.value) || 14)),
-                                    })
-                                }
+                                integer
+                                value={activeLabel.fontSize || 14}
+                                onValueChange={(fontSize) => updateLabel({ fontSize })}
                                 aria-label="文本字号"
                                 className="h-8 font-mono text-xs"
                             />
@@ -861,7 +859,6 @@ function FigureElementEditorBody({
                             size="sm"
                             onClick={() => {
                                 const nextAxes = createDefaultFigureAxes(width, height, "full");
-                                setAxesStepDraft(String(nextAxes.step ?? 20));
                                 onChange({ ...spec, axes: nextAxes }, true);
                             }}
                             className="h-7 text-xs gap-1"
@@ -875,7 +872,6 @@ function FigureElementEditorBody({
                             size="sm"
                             onClick={() => {
                                 const nextAxes = createDefaultFigureAxes(width, height, "first-quadrant");
-                                setAxesStepDraft(String(nextAxes.step ?? 20));
                                 onChange({ ...spec, axes: nextAxes }, true);
                             }}
                             className="h-7 text-xs"
@@ -887,49 +883,33 @@ function FigureElementEditorBody({
                     <div className="grid grid-cols-3 gap-2">
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">原点 X</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeAxes.originX)}
-                                onChange={(e) => updateAxes({ originX: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeAxes.originX}
+                                onValueChange={(originX) => updateAxes({ originX })}
+                                aria-label="坐标系原点 X"
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">原点 Y</span>
-                            <Input
-                                type="number"
-                                value={Math.round(activeAxes.originY)}
-                                onChange={(e) => updateAxes({ originY: Number(e.target.value) || 0 })}
+                            <NumericTextInput
+                                decimals={1}
+                                value={activeAxes.originY}
+                                onValueChange={(originY) => updateAxes({ originY })}
+                                aria-label="坐标系原点 Y"
                                 className="h-8 font-mono text-xs"
                             />
                         </label>
                         <label className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">步长 (px)</span>
-                            <Input
-                                type="number"
+                            <NumericTextInput
                                 min={8}
                                 max={80}
-                                value={axesStepDraft}
-                                onChange={(e) => {
-                                    const raw = e.target.value;
-                                    setAxesStepDraft(raw);
-                                    const parsed = Number(raw);
-                                    if (
-                                        raw.trim() !== "" &&
-                                        Number.isFinite(parsed) &&
-                                        parsed >= 8 &&
-                                        parsed <= 80
-                                    ) {
-                                        updateAxes({ step: Math.round(parsed * 10) / 10 });
-                                    }
-                                }}
-                                onBlur={(e) => commitAxesStepDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") {
-                                        commitAxesStepDraft(axesStepDraft);
-                                        onClose();
-                                    }
-                                }}
+                                decimals={1}
+                                value={activeAxes.step ?? 20}
+                                onValueChange={(step) => updateAxes({ step })}
+                                onEnterCommit={onClose}
                                 aria-label="坐标系步长"
                                 className="h-8 font-mono text-xs"
                             />
@@ -940,23 +920,23 @@ function FigureElementEditorBody({
                         <div className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">X 刻度范围</span>
                             <div className="flex items-center gap-1">
-                                <Input
-                                    type="number"
+                                <NumericTextInput
                                     max={0}
+                                    integer
                                     value={activeAxes.xMin}
-                                    onChange={(e) =>
-                                        updateAxes({ xMin: Math.min(0, Number(e.target.value) || 0) })
-                                    }
+                                    onValueChange={(xMin) => updateAxes({ xMin })}
+                                    onEnterCommit={onClose}
+                                    aria-label="X 轴最小值"
                                     className="h-8 font-mono text-xs"
                                 />
                                 <span>~</span>
-                                <Input
-                                    type="number"
+                                <NumericTextInput
                                     min={1}
+                                    integer
                                     value={activeAxes.xMax}
-                                    onChange={(e) =>
-                                        updateAxes({ xMax: Math.max(1, Number(e.target.value) || 1) })
-                                    }
+                                    onValueChange={(xMax) => updateAxes({ xMax })}
+                                    onEnterCommit={onClose}
+                                    aria-label="X 轴最大值"
                                     className="h-8 font-mono text-xs"
                                 />
                             </div>
@@ -964,23 +944,23 @@ function FigureElementEditorBody({
                         <div className="space-y-1">
                             <span className="text-[11px] text-muted-foreground">Y 刻度范围</span>
                             <div className="flex items-center gap-1">
-                                <Input
-                                    type="number"
+                                <NumericTextInput
                                     max={0}
+                                    integer
                                     value={activeAxes.yMin}
-                                    onChange={(e) =>
-                                        updateAxes({ yMin: Math.min(0, Number(e.target.value) || 0) })
-                                    }
+                                    onValueChange={(yMin) => updateAxes({ yMin })}
+                                    onEnterCommit={onClose}
+                                    aria-label="Y 轴最小值"
                                     className="h-8 font-mono text-xs"
                                 />
                                 <span>~</span>
-                                <Input
-                                    type="number"
+                                <NumericTextInput
                                     min={1}
+                                    integer
                                     value={activeAxes.yMax}
-                                    onChange={(e) =>
-                                        updateAxes({ yMax: Math.max(1, Number(e.target.value) || 1) })
-                                    }
+                                    onValueChange={(yMax) => updateAxes({ yMax })}
+                                    onEnterCommit={onClose}
+                                    aria-label="Y 轴最大值"
                                     className="h-8 font-mono text-xs"
                                 />
                             </div>
@@ -1054,12 +1034,7 @@ function FigureElementEditorBody({
                 <Button
                     type="button"
                     size="sm"
-                    onClick={() => {
-                        if (target.kind === "axes") {
-                            commitAxesStepDraft(axesStepDraft);
-                        }
-                        onClose();
-                    }}
+                    onClick={onClose}
                     className="h-8 px-4 text-xs"
                 >
                     完成

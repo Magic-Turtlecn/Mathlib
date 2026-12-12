@@ -186,10 +186,21 @@ export function computeSmartSnap(
         // 3a. 水平（平行于地平线）
         const horizErr = Math.asin(Math.min(1, Math.abs(uyRay)));
         if (horizErr <= orthoMaxAngle || Math.abs(vy) <= orthoPixelThreshold) {
-            const snapX =
+            let snapX =
                 snapToGrid && gridStep > 0
                     ? Math.round(rawPos.x / gridStep) * gridStep
                     : round1(rawPos.x);
+            if (spec.axes) {
+                const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
+                const kx = Math.round((rawPos.x - spec.axes.originX) / step);
+                const ax = round1(spec.axes.originX + kx * step);
+                const axesThreshold = Math.min(axesGridThreshold, step * 0.42);
+                const xMin = Math.min(0, Math.round(spec.axes.xMin));
+                const xMax = Math.max(1, Math.round(spec.axes.xMax));
+                if (kx >= xMin && kx <= xMax && Math.abs(rawPos.x - ax) <= axesThreshold) {
+                    snapX = ax;
+                }
+            }
             const finalX =
                 Math.abs(snapX - originPoint.x) < minOriginDistance ? round1(rawPos.x) : snapX;
             candidates.push({
@@ -204,10 +215,21 @@ export function computeSmartSnap(
         // 3b. 竖直（垂直于地平线）
         const vertErr = Math.asin(Math.min(1, Math.abs(uxRay)));
         if (vertErr <= orthoMaxAngle || Math.abs(vx) <= orthoPixelThreshold) {
-            const snapY =
+            let snapY =
                 snapToGrid && gridStep > 0
                     ? Math.round(rawPos.y / gridStep) * gridStep
                     : round1(rawPos.y);
+            if (spec.axes) {
+                const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
+                const ky = Math.round((spec.axes.originY - rawPos.y) / step);
+                const ay = round1(spec.axes.originY - ky * step);
+                const axesThreshold = Math.min(axesGridThreshold, step * 0.42);
+                const yMin = Math.min(0, Math.round(spec.axes.yMin));
+                const yMax = Math.max(1, Math.round(spec.axes.yMax));
+                if (ky >= yMin && ky <= yMax && Math.abs(rawPos.y - ay) <= axesThreshold) {
+                    snapY = ay;
+                }
+            }
             const finalY =
                 Math.abs(snapY - originPoint.y) < minOriginDistance ? round1(rawPos.y) : snapY;
             candidates.push({
@@ -395,21 +417,28 @@ export function computeSmartSnap(
         };
     }
 
-    // 7. 坐标系整数刻度交点吸附（开启吸附且存在坐标系时）
-    if (snapToGrid && spec.axes) {
+    // 7. 坐标系整数刻度交点吸附（只要画布存在坐标系即始终自动生效，便于精确定位坐标点）
+    if (spec.axes) {
         const step = Math.max(8, Math.min(80, spec.axes.step ?? 20));
+        const xMin = Math.min(0, Math.round(spec.axes.xMin));
+        const xMax = Math.max(1, Math.round(spec.axes.xMax));
+        const yMin = Math.min(0, Math.round(spec.axes.yMin));
+        const yMax = Math.max(1, Math.round(spec.axes.yMax));
         const kx = Math.round((rawPos.x - spec.axes.originX) / step);
         const ky = Math.round((spec.axes.originY - rawPos.y) / step);
-        const ax = round1(spec.axes.originX + kx * step);
-        const ay = round1(spec.axes.originY - ky * step);
-        if (Math.hypot(rawPos.x - ax, rawPos.y - ay) <= axesGridThreshold) {
-            if (!(originPoint && ax === originPoint.x && ay === originPoint.y && originDist >= minOriginDistance)) {
-                return {
-                    x: ax,
-                    y: ay,
-                    kind: "axes-grid",
-                    label: `坐标 (${kx}, ${ky})`,
-                };
+        if (kx >= xMin && kx <= xMax && ky >= yMin && ky <= yMax) {
+            const ax = round1(spec.axes.originX + kx * step);
+            const ay = round1(spec.axes.originY - ky * step);
+            const tickThreshold = Math.min(Math.max(axesGridThreshold, step * 0.35), step * 0.45);
+            if (Math.hypot(rawPos.x - ax, rawPos.y - ay) <= tickThreshold) {
+                if (!(originPoint && ax === originPoint.x && ay === originPoint.y && originDist >= minOriginDistance)) {
+                    return {
+                        x: ax,
+                        y: ay,
+                        kind: "axes-grid",
+                        label: `坐标 (${kx}, ${ky})`,
+                    };
+                }
             }
         }
     }

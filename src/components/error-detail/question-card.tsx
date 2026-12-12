@@ -34,7 +34,7 @@ interface QuestionCardProps {
 /** 题目卡片：题干与配图、知识点标签、题目信息和原图 */
 export function QuestionCard({ item, educationStage, saveFields, onUpdate, reload, onEnlarge }: QuestionCardProps) {
     const { t } = useLanguage();
-    const [showImage, setShowImage] = useState(false);
+    const [showImage, setShowImage] = useState(true);
     const [figureEditorOpen, setFigureEditorOpen] = useState(false);
     const question = useEditableField({
         read: () => item.questionText,
@@ -51,7 +51,7 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                         <MarkdownEditor value={question.value} onChange={question.setValue} placeholder="Enter question text..." rows={8} className="w-full font-mono text-sm" />
                         <SaveCancelButtons onSave={question.submit} onCancel={question.cancel} />
                     </div>
-                ) : <><MarkdownRenderer content={item.questionText} /><QuestionFigure svg={item.figureSvg} /><QuestionOptions options={item.options} /></>}
+                ) : <><MarkdownRenderer content={item.questionText} /><QuestionFigure svg={item.figureSvg} onEnlarge={onEnlarge} /><QuestionOptions options={item.options} /></>}
 
                 <QuestionTags item={item} educationStage={educationStage} onChanged={reload} />
                 <QuestionMetadata item={item} onChanged={reload} />

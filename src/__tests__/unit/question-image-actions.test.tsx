@@ -131,4 +131,18 @@ describe('QuestionCard 原题图片与配图移除操作', () => {
         expect(saveFields).toHaveBeenCalledWith({ figureSvg: null, hasFigure: false });
         expect(toast.success).toHaveBeenCalled();
     });
+
+    it('题目详情卡片默认直接展示原题图片，也可手动折叠隐藏', async () => {
+        await renderCard(baseItem);
+        const origImg = container.querySelector('img[src="data:image/png;base64,QUJD"]') as HTMLImageElement;
+        expect(origImg).toBeTruthy();
+
+        const hideBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+            b.textContent?.includes('隐藏原题图片')
+        );
+        expect(hideBtn).toBeTruthy();
+
+        await act(async () => hideBtn!.click());
+        expect(container.querySelector('img[src="data:image/png;base64,QUJD"]')).toBeNull();
+    });
 });

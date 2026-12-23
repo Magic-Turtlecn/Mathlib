@@ -2,7 +2,7 @@
   "name": "mathlib-desktop",
   "productName": "Mathlib",
   "version": "0.0.0",
-  "description": "Mathlib 桌面版：AI 数学知识库与搜题系统，内置服务端，开箱即用",
+  "description": "Mathlib 桌面版：纯本地初中数学题库与组卷系统，内置服务端，开箱即用",
   "main": "main.js",
   "author": {
     "name": "Magic-Turtlecn",
@@ -16,7 +16,7 @@
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "42.11.3",
+    "electron": "42.11.16",
     "electron-builder": "25.1.8"
   },
   "build": {

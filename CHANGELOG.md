@@ -3,6 +3,34 @@
 本文件记录各正式版的改动，由 `scripts/changelog.sh` 根据提交信息生成，请勿手动编辑。
 预览版的改动见 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases)，并归入其后的正式版。
 
+## [2.0.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v2.0.0) - 2026-12-23
+
+### ✨ 新功能
+- 转型为纯本地单用户数学题库并接入离线 GeoGebra 与 KaTeX
+- 完善平面图编辑器多选、吸附开关、样式调节、拖拽调长与坐标系联动
+- 修正坐标轴刻度线方向并支持配图整体缩放、线宽与点大小
+- 公式编辑器支持包裹选中数字与表达式
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v1.2.2...v2.0.0
+
+## [1.2.2](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.2.2) - 2026-12-12
+
+### ✨ 新功能
+- 支持在设置中切换 GitHub 与 WebDAV 桌面端更新源
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v1.2.1...v1.2.2
+
+## [1.2.1](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.2.1) - 2026-12-12
+
+### ✨ 新功能
+- 升级 2D 图编辑器支持抛物线拟合、解析式绘图与坐标系交互优化
+
+### 🛠 修复
+- 修复题目详情页矢量配图兼容性并默认展示原题图片
+- 补充 figure-spec 测试文件的 FigureSpec 类型导入
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v1.2.0...v1.2.1
+
 ## [1.2.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v1.2.0) - 2026-12-11
 
 ### ✨ 新功能

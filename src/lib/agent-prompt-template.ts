@@ -53,6 +53,7 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
   "hasFigure": false,
   "figureSpec": null,
   "figureSvg": null,
+  "geogebraCommands": null,
   "options": null
 }
 \`\`\`
@@ -60,7 +61,7 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
 【关键：题目配图 (figureSpec / figureSvg) 与图形选项 (options) 规则】
 1. **2D 平面图优先输出结构化 \`figureSpec\`（强烈推荐，禁止输出一坨扁平的 \`<path>\`）**：
    - 当题目配图为 **2D 平面图**（平面几何三角形/四边形/圆/角、辅助线、平行线、平面直角坐标系直线、数轴等）时：
-     * 将 \`hasFigure\` 设为 \`true\`，\`figureSvg\` 填 \`null\`，并在 \`figureSpec\` 中输出结构化的点、线、圆/弧与文本标注，**不要手写扁平的 \`<svg>\` 或 \`<path>\`**！系统前端会自动渲染并允许用户可视化拖拽微调后序列化入库。
+     * 将 \`hasFigure\` 设为 \`true\`，\`figureSvg\` 填 \`null\`，并在 \`figureSpec\` 中输出结构化的点、线、圆/弧与文本标注，**不要手写扁平的 \`<svg>\` 或 \`<path>\`**！系统前端会自动将其渲染为 SVG 配图入库；如需后续在 **GeoGebra** 编辑器里继续拖动修改，请同步输出下方的 \`geogebraCommands\`。
      * 画布建议坐标系：\`width: 320, height: 240\`（左上角为 \`(0, 0)\`，向右为 x 正方向，向下为 y 正方向，图形主体留出约 25~35px 边距）。
      * \`figureSpec\` 字段规范：
        - \`axes\`: （可选）平面直角坐标系 \`{ "originX": 160, "originY": 120, "step": 20, "xMin": -6, "xMax": 6, "yMin": -4, "yMax": 4 }\`（需要坐标系时直接声明即可，无需手工画刻度线段）。
@@ -95,14 +96,36 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
          { "text": "30°", "x": 225, "y": 180 }
        ]
      },
-     "figureSvg": null
+     "figureSvg": null,
+     "geogebraCommands": [
+       "A = (2, 5)",
+       "B = (0, 0)",
+       "C = (7, 0)",
+       "D = (2, 0)",
+       "Segment(A, B)",
+       "Segment(B, C)",
+       "Segment(A, C)",
+       "h = Segment(A, D)",
+       "setLineStyle(h, 1)",
+       "setAxesVisible(false, false)",
+       "setGridVisible(false)"
+     ]
      \`\`\`
 
 2. **非 2D 平面几何图（3D 立体图、抛物线/反比例等平滑曲线）使用 \`figureSvg\`**：
    - 仅当配图是立体几何（如小正方体堆叠斜二测图）、二次/反比例函数平滑曲线或无法用点/线段/圆弧表达的图形时，\`figureSpec\` 填 \`null\`，在 \`figureSvg\` 中输出完整 \`<svg viewBox="0 0 320 240" xmlns="http://www.w3.org/2000/svg">...</svg>\`；无图则两者都填 \`null\`。
    - \`figureSvg\` 作图规范：主轮廓 \`stroke="#000000" stroke-width="2" fill="none"\`，辅助线 \`stroke-dasharray="4,3"\`，不写死固定 width/height。
 
-3. **选择题选项结构 (options)**：
+3. **2D 几何 / 函数题同步输出 \`geogebraCommands\`（强烈推荐，用于 GeoGebra 一键载入底稿微调）**：
+   - 当题目适合用 2D 几何或函数图像表示时，请在输出 \`figureSpec\` / \`figureSvg\` 的同时，额外提供 \`geogebraCommands\` 字符串数组（无图或纯立体三视图填 \`null\`）。这样导入题库后既**直接有配图**，打开 GeoGebra 编辑器也能点**「载入 AI 底稿」**直接拖动点线、补辅助线并保存为可编辑的 \`.ggb\` 工程！
+   - 命令编写规范（务必严格遵守，否则前端执行会被跳过）：
+     * **全部使用 GeoGebra 官方英文命令名**，禁止中文命令，**每个变量/点必须在使用前先定义**。
+     * 常用几何命令：\`A = (x, y)\`、\`Segment(A, B)\`、\`Line(A, B)\`、\`Ray(A, B)\`、\`Polygon(A, B, C)\`、\`Midpoint(A, B)\`、\`Intersect(l1, l2)\`、\`PerpendicularLine(P, l)\`、\`Line(P, l)\`（过点 P 作 l 的平行线，**不要用不存在的 ParallelLine**）、\`AngleBisector(A, B, C)\`、\`PerpendicularBisector(A, B)\`、\`Circle(O, r)\` 或 \`Circle(O, A)\`、\`CircularArc(O, A, B)\`、\`Angle(A, B, C)\`、\`Rotate(obj, 90°, C)\`、函数直接写 \`f(x) = x^2 - 2x\` 或 \`g(x) = 6/x\`。
+     * 普通命令中**不要包含引号（\`"\` / \`'\`）或尖括号（\`<\` / \`>\`）**，否则会被安全过滤器拦截；点名不要带 \`'\`（如用 \`P1\` 代替 \`A'\`）。
+     * 可用样式控制 API（单独作为一行字符串）：\`setAxesVisible(false, false)\`、\`setGridVisible(false)\`、\`setCoordSystem(-5, 5, -4, 4)\`、\`setLineStyle(obj, 1)\`（1 为虚线，0 为实线）、\`setLineThickness(obj, 3)\`、\`setLabelVisible(obj, false)\`、\`setColor(obj, 0, 0, 0)\`（R, G, B 范围 0~255）。
+     * **纯几何题**（无坐标系）结尾建议加上 \`setAxesVisible(false, false)\` 与 \`setGridVisible(false)\`；**函数题**保留坐标轴并按图像范围合理设置 \`setCoordSystem(xMin, xMax, yMin, yMax)\`。
+
+4. **选择题选项结构 (options)**：
    - 当题目为选择题时，请填入 \`options\` 数组（通常 4 项，每项包含 \`label\`、\`text\`、\`figureSvg\`）：
      * 若选项为纯文字/公式：\`figureSvg\` 填 \`null\`，\`text\` 填选项文本（如 \`{"label": "A", "text": "x = 1", "figureSvg": null}\`）。
      * **若选项本身为独立图形（极为关键，如三视图辨析题、正方形方块拼图、函数图像四个选项）：**

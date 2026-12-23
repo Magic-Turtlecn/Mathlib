@@ -6,7 +6,6 @@ import {
     sanitizeFigureSvg,
     scaleFigureSvg,
 } from '@/lib/figure-svg';
-import { parseFigure } from '@/lib/ai/schema';
 
 const triangle = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><polygon points="10,190 190,190 100,10" fill="none" stroke="#000"/><text x="5" y="198">A</text></svg>';
 
@@ -84,15 +83,5 @@ describe('sanitizeFigureSvg', () => {
 
         const reset = scaleFigureSvg(scaled, 1)!;
         expect(getSvgDisplayInfo(reset)?.scale).toBe(1);
-    });
-});
-
-describe('parseFigure', () => {
-    it('有效配图视为有配图；只标记有配图但没画出时保留标记', () => {
-        expect(parseFigure('true', triangle)).toEqual({ hasFigure: true, figureSvg: triangle });
-        expect(parseFigure('false', triangle)).toEqual({ hasFigure: true, figureSvg: triangle });
-        expect(parseFigure(' TRUE ', '')).toEqual({ hasFigure: true, figureSvg: null });
-        expect(parseFigure('false', null)).toEqual({ hasFigure: false, figureSvg: null });
-        expect(parseFigure(null, null)).toEqual({ hasFigure: false, figureSvg: null });
     });
 });

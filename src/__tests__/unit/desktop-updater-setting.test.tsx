@@ -24,7 +24,6 @@ function Harness({
     onSaveAndCheck?: () => Promise<boolean>;
 }) {
     const [config, setConfig] = useState<AppConfig>({
-        aiProvider: 'minimax',
         desktopUpdater: {
             channel: initialChannel,
             webdav: {

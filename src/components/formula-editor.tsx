@@ -11,6 +11,8 @@ interface FormulaItem {
     label: string;
     latex: string;
     svgText: string;
+    svgButtonLabel?: string;
+    svgSelectRange?: { start: number; end: number };
     title?: string;
     wrapLatex?: (selected: string) => string;
     wrapSvgText?: (selected: string) => string;
@@ -19,6 +21,8 @@ interface FormulaItem {
 export interface FormulaInsertOptions {
     /** 当编辑区有选中文本时，优先用该模板包裹选中内容 */
     wrapSelected?: (selected: string) => string;
+    /** 插入默认模板（未选中文本）后，自动选中内部占位符的起止偏移 */
+    selectRange?: { start: number; end: number };
 }
 
 function wrapBaseLatex(raw: string): string {
@@ -53,7 +57,9 @@ const FORMULA_CATEGORIES: FormulaCategory[] = [
             {
                 label: "√x 根号",
                 latex: "\\sqrt{x}",
-                svgText: "√",
+                svgText: "√(x)",
+                svgButtonLabel: "√x",
+                svgSelectRange: { start: 2, end: 3 },
                 title: "平方根（选中数字或表达式后点击可自动包裹）",
                 wrapLatex: (s) => `\\sqrt{${s.trim()}}`,
                 wrapSvgText: wrapSvgSqrt,
@@ -61,7 +67,9 @@ const FORMULA_CATEGORIES: FormulaCategory[] = [
             {
                 label: "ⁿ√x",
                 latex: "\\sqrt[n]{x}",
-                svgText: "∛",
+                svgText: "ⁿ√(x)",
+                svgButtonLabel: "ⁿ√x",
+                svgSelectRange: { start: 3, end: 4 },
                 title: "n 次根式（选中内容后点击可自动包裹）",
                 wrapLatex: (s) => `\\sqrt[n]{${s.trim()}}`,
                 wrapSvgText: (s) => `ⁿ√(${s.trim()})`,
@@ -248,6 +256,7 @@ export function FormulaEditor({
                 type="button"
                 variant={open ? "secondary" : "outline"}
                 size="sm"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setOpen((prev) => !prev)}
                 className="h-7 px-2 text-xs gap-1"
             >
@@ -267,6 +276,7 @@ export function FormulaEditor({
                             <button
                                 key={cat.id}
                                 type="button"
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => setActiveCat(cat.id)}
                                 className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                                     activeCat === cat.id
@@ -318,12 +328,18 @@ export function FormulaEditor({
                                     }
 
                                     if (mode === "svg-text") {
-                                        onInsert(
-                                            item.svgText,
-                                            item.wrapSvgText
-                                                ? { wrapSelected: item.wrapSvgText }
-                                                : undefined
-                                        );
+                                        const opts: FormulaInsertOptions | undefined =
+                                            item.wrapSvgText || item.svgSelectRange
+                                                ? {
+                                                      ...(item.wrapSvgText
+                                                          ? { wrapSelected: item.wrapSvgText }
+                                                          : {}),
+                                                      ...(item.svgSelectRange
+                                                          ? { selectRange: item.svgSelectRange }
+                                                          : {}),
+                                                  }
+                                                : undefined;
+                                        onInsert(item.svgText, opts);
                                     } else {
                                         onInsert(
                                             item.latex,
@@ -335,7 +351,9 @@ export function FormulaEditor({
                                 }}
                                 className="h-7 px-2 text-xs font-mono bg-background"
                             >
-                                {mode === "svg-text" ? item.svgText : item.label}
+                                {mode === "svg-text"
+                                    ? item.svgButtonLabel ?? item.svgText
+                                    : item.label}
                             </Button>
                         ))}
                     </div>

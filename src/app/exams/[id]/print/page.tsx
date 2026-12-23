@@ -12,7 +12,7 @@ import { QuestionOptions } from "@/components/question-options";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { apiClient } from "@/lib/api-client";
-import { EXAM_PRINT_CSS, buildExamHtmlDocument, examFileName, groupExamQuestionsByType } from "@/lib/exam-print";
+import { EXAM_PRINT_CSS, KATEX_OFFLINE_CSS_PATH, buildExamHtmlDocument, examFileName, groupExamQuestionsByType } from "@/lib/exam-print";
 import { buildExamWordBlob } from "@/lib/exam-word";
 import { toast } from "@/lib/feedback";
 import { getErrorMessage } from "@/lib/error-message";
@@ -21,11 +21,13 @@ import type { ExamPaperDetail } from "@/types/api";
 
 export default function ExamPrintPage() {
     const params = useParams();
-    const { t, language } = useLanguage();
+    const { t } = useLanguage();
     const [paper, setPaper] = useState<ExamPaperDetail | null>(null);
     usePageTitle(t.exam.title, paper?.title, t.pageTitle.examPrint);
     const [includeAnswers, setIncludeAnswers] = useState(true);
     const [exportingWord, setExportingWord] = useState(false);
+    const [exportingHtml, setExportingHtml] = useState(false);
+    const katexCssCacheRef = useRef<string | null>(null);
     const sheetRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -55,10 +57,27 @@ export default function ExamPrintPage() {
         URL.revokeObjectURL(url);
     };
 
-    const downloadHtml = () => {
-        if (!sheetRef.current) return;
-        const html = buildExamHtmlDocument(paper.title, sheetRef.current.outerHTML, language === "en" ? "en" : "zh-CN");
-        triggerDownload(new Blob([html], { type: "text/html;charset=utf-8" }), examFileName(paper.title));
+    const downloadHtml = async () => {
+        if (!sheetRef.current || exportingHtml) return;
+        setExportingHtml(true);
+        try {
+            let katexCss = katexCssCacheRef.current;
+            if (katexCss === null) {
+                const res = await fetch(KATEX_OFFLINE_CSS_PATH);
+                if (!res.ok) {
+                    throw new Error(`无法读取本地离线公式样式表（HTTP ${res.status}）`);
+                }
+                katexCss = await res.text();
+                katexCssCacheRef.current = katexCss;
+            }
+            const html = buildExamHtmlDocument(paper.title, sheetRef.current.outerHTML, "zh-CN", katexCss);
+            triggerDownload(new Blob([html], { type: "text/html;charset=utf-8" }), examFileName(paper.title));
+        } catch (err) {
+            frontendLogger.error("[ExamPrint]", "Exam html export failed", { error: getErrorMessage(err) });
+            toast.error(getErrorMessage(err) || "导出离线 HTML 失败");
+        } finally {
+            setExportingHtml(false);
+        }
     };
 
     const downloadWord = async () => {
@@ -67,7 +86,7 @@ export default function ExamPrintPage() {
         try {
             const blob = await buildExamWordBlob(paper, {
                 includeAnswers,
-                language: language === "en" ? "en" : "zh",
+                language: "zh",
                 labels: {
                     nameLine: t.exam.nameLine,
                     dateLine: t.exam.dateLine,
@@ -103,8 +122,8 @@ export default function ExamPrintPage() {
                             {exportingWord ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}
                             {exportingWord ? t.exam.downloadingWord : t.exam.downloadWord}
                         </Button>
-                        <Button variant="outline" size="sm" onClick={downloadHtml}>
-                            <Download className="mr-2 h-4 w-4" />
+                        <Button variant="outline" size="sm" onClick={downloadHtml} disabled={exportingHtml}>
+                            {exportingHtml ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
                             {t.exam.downloadHtml}
                         </Button>
                         <Button size="sm" onClick={() => window.print()}>

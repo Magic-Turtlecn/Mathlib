@@ -4,7 +4,6 @@
  * 用途：用于快速确认数据库连接正常以及数据写入是否成功。
  */
 const { PrismaClient } = require('@prisma/client');
-require('dotenv').config();
 
 const prisma = new PrismaClient();
 

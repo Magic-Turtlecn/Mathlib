@@ -3,18 +3,16 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
-import { BookOpen, FileText, LogOut, PlusCircle, Shield, Tags } from "lucide-react";
+import { BookOpen, FileText, PlusCircle, Tags } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ChangelogDialog } from "@/components/changelog-dialog";
 import { SettingsDialog } from "@/components/settings-dialog";
-import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { clearAllErrorListSnapshots } from "@/lib/error-list-scroll-memory";
 import { cn } from "@/lib/utils";
 
-/** 登录、注册与打印页不显示导航 */
-const BARE_PATHS = [/^\/login/, /^\/register/, /^\/print-preview/, /^\/exams\/[^/]+\/print/];
+/** 打印页不显示导航 */
+const BARE_PATHS = [/^\/print-preview/, /^\/exams\/[^/]+\/print/];
 
 type NavKey = "home" | "notebooks" | "tags" | "exams";
 
@@ -31,7 +29,7 @@ const NAV_ITEMS: NavItem[] = [
         key: "notebooks",
         href: "/notebooks",
         icon: BookOpen,
-        match: (p) => p.startsWith("/notebooks") || p.startsWith("/error-items") || p.startsWith("/practice"),
+        match: (p) => p.startsWith("/notebooks") || p.startsWith("/error-items"),
     },
     { key: "tags", href: "/tags", icon: Tags, match: (p) => p.startsWith("/tags") },
     { key: "exams", href: "/exams", icon: FileText, match: (p) => p.startsWith("/exams") },
@@ -41,15 +39,10 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname() || "/";
     const { t } = useLanguage();
-    const { data: session, status } = useSession();
-    const isSingleUser = process.env.NEXT_PUBLIC_SINGLE_USER !== "false";
 
-    if (BARE_PATHS.some((pattern) => pattern.test(pathname)) || (!isSingleUser && status === "unauthenticated")) {
+    if (BARE_PATHS.some((pattern) => pattern.test(pathname))) {
         return <>{children}</>;
     }
-
-    const isAdmin = isSingleUser || session?.user?.role === "admin";
-    const userName = session?.user?.name || session?.user?.email || "";
 
     return (
         <div className="min-h-screen">
@@ -77,7 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                         "flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                                         active
                                             ? "bg-accent text-accent-foreground"
-                                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
                                     )}
                                     aria-current={active ? "page" : undefined}
                                 >
@@ -89,34 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </nav>
 
                     <div className="ml-auto flex items-center gap-1">
-                        {!isSingleUser && userName && (
-                            <span className="mr-2 hidden max-w-40 items-center gap-2 truncate text-sm text-muted-foreground lg:flex">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                                    {userName.slice(0, 1).toUpperCase()}
-                                </span>
-                                <span className="truncate">{userName}</span>
-                            </span>
-                        )}
-                        {isAdmin && (
-                            <Link href="/admin" title={t.nav.admin}>
-                                <Button variant="ghost" size="icon" className="rounded-full">
-                                    <Shield className="h-5 w-5" />
-                                    <span className="sr-only">{t.nav.admin}</span>
-                                </Button>
-                            </Link>
-                        )}
                         <SettingsDialog />
-                        {!isSingleUser && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                className="rounded-full text-muted-foreground hover:text-destructive"
-                                onClick={() => signOut({ callbackUrl: "/login" })}
-                                title={t.app.logout}
-                            >
-                                <LogOut className="h-5 w-5" />
-                            </Button>
-                        )}
                     </div>
                 </div>
             </header>
@@ -140,7 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 }}
                                 className={cn(
                                     "flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
-                                    active ? "text-primary" : "text-muted-foreground"
+                                    active ? "text-primary" : "text-muted-foreground",
                                 )}
                                 aria-current={active ? "page" : undefined}
                             >

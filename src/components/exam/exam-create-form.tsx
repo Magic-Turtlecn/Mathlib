@@ -12,27 +12,23 @@ import { TagInput } from "@/components/tag-input";
 import { BlueprintRuleDrawer } from "@/components/exam/blueprint-rule-drawer";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
-import type { ExamPickRule, ExamScope, Notebook, SectionRule } from "@/types/api";
+import type { Notebook, SectionRule } from "@/types/api";
 
-const PICK_RULES: ExamPickRule[] = ["least_practiced", "random"];
 const DIFFICULTIES = ["easy", "medium", "hard", "harder"] as const;
 
-/** 新建试卷：选择题库、范围、题型抽题规则与难度 */
+/** 新建试卷：选择知识点、数量或题型蓝图规则 */
 export function ExamCreateForm() {
-    const { t, language } = useLanguage();
+    const { t } = useLanguage();
     const router = useRouter();
     const [notebooks, setNotebooks] = useState<Notebook[]>([]);
     const [subjectIds, setSubjectIds] = useState<string[]>([]);
     const [tagNames, setTagNames] = useState<string[]>([]);
-    const [scope] = useState<ExamScope>("all");
-    const [pickRule, setPickRule] = useState<ExamPickRule>("least_practiced");
     const [count, setCount] = useState(10);
-    const [difficulty, setDifficulty] = useState<typeof DIFFICULTIES[number]>("medium");
+    const [difficulty, setDifficulty] = useState<(typeof DIFFICULTIES)[number]>("medium");
     const [title, setTitle] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // 抽屉规则配置状态
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [sections, setSections] = useState<SectionRule[] | null>(null);
 
@@ -40,7 +36,7 @@ export function ExamCreateForm() {
         apiClient.get<Notebook[]>("/api/notebooks")
             .then((data) => {
                 setNotebooks(data);
-                setSubjectIds(data.map(n => n.id));
+                setSubjectIds(data.map((n) => n.id));
             })
             .catch(() => setNotebooks([]));
     }, []);
@@ -48,18 +44,12 @@ export function ExamCreateForm() {
     const handleApplySections = (newSections: SectionRule[]) => {
         setSections(newSections);
         const total = newSections.reduce((sum, s) => sum + s.totalCount, 0);
-        if (total > 0) {
-            setCount(total);
-        }
-    };
-
-    const clearSections = () => {
-        setSections(null);
+        if (total > 0) setCount(total);
     };
 
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault();
-        const currentSubjectIds = subjectIds.length > 0 ? subjectIds : notebooks.map(n => n.id);
+        const currentSubjectIds = subjectIds.length > 0 ? subjectIds : notebooks.map((n) => n.id);
         if (currentSubjectIds.length === 0) {
             setError(t.exam.noNotebook || "题库中尚无分类");
             return;
@@ -69,13 +59,9 @@ export function ExamCreateForm() {
         try {
             const payload: Record<string, unknown> = {
                 subjectIds: currentSubjectIds,
-                scope,
-                pickRule,
                 difficulty,
                 title: title.trim() || undefined,
-                language,
             };
-
             if (sections && sections.length > 0) {
                 payload.sections = sections;
             } else {
@@ -89,22 +75,15 @@ export function ExamCreateForm() {
             const apiMessage = (err as { data?: { message?: string } })?.data?.message || (err as Error)?.message;
             if (apiMessage === "NO_SOURCE_ITEMS") {
                 setError(t.exam?.noSource || "题库中没有匹配的题目");
-            } else if (apiMessage) {
-                setError(apiMessage);
             } else {
-                setError(t.common?.messages?.saveFailed || "组卷失败");
+                setError(apiMessage || t.common?.messages?.saveFailed || "组卷失败");
             }
             setSubmitting(false);
         }
     };
 
-    const difficultyLabels = t.practice.difficulty as Record<string, string>;
-
-    const typeLabels: Record<string, string> = {
-        choice: "选择题",
-        fill_in: "填空题",
-        solution: "解答题",
-    };
+    const difficultyLabels = t.exam.difficulties as Record<string, string>;
+    const typeLabels: Record<string, string> = { choice: "选择题", fill_in: "填空题", solution: "解答题" };
 
     return (
         <>
@@ -118,27 +97,20 @@ export function ExamCreateForm() {
                             <Label htmlFor="exam-title">{t.exam.titleLabel || "试卷名称"}</Label>
                             <Input
                                 id="exam-title"
-                                placeholder="如：七年级上元旦自测卷（留空自动生成）"
+                                placeholder="如：七年级上期末自测卷（留空自动生成）"
                                 value={title}
                                 maxLength={100}
                                 onChange={(e) => setTitle(e.target.value)}
                             />
                         </div>
 
-                        {/* 抽屉规则配置区 */}
                         <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
                                     <Layers className="h-4 w-4 text-primary" />
                                     <Label className="font-semibold text-sm">题型与知识点抽屉规则</Label>
                                 </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setDrawerOpen(true)}
-                                    className="h-8 text-xs gap-1.5"
-                                >
+                                <Button type="button" variant="outline" size="sm" onClick={() => setDrawerOpen(true)} className="h-8 text-xs gap-1.5">
                                     <Settings2 className="h-3.5 w-3.5" />
                                     {sections ? "修改抽题规则" : "配置抽题规则（题型/必选知识点）"}
                                 </Button>
@@ -161,13 +133,9 @@ export function ExamCreateForm() {
                                     </div>
                                     <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
                                         <span>
-                                            已激活抽屉细目规则，共设定 <strong>{sections.reduce((s, c) => s + c.totalCount, 0)}</strong> 道题
+                                            已激活细目规则，共设定 <strong>{sections.reduce((s, c) => s + c.totalCount, 0)}</strong> 道题
                                         </span>
-                                        <button
-                                            type="button"
-                                            onClick={clearSections}
-                                            className="text-xs text-destructive hover:underline flex items-center gap-1"
-                                        >
+                                        <button type="button" onClick={() => setSections(null)} className="text-xs text-destructive hover:underline flex items-center gap-1">
                                             <Trash2 className="h-3 w-3" />
                                             重置为简易模式
                                         </button>
@@ -175,7 +143,7 @@ export function ExamCreateForm() {
                                 </div>
                             ) : (
                                 <p className="text-xs text-muted-foreground">
-                                    默认从题库随机抽取。若需精细指定“选择题抽几道、填空题抽几道、必须包含哪些知识点各几道”，请点击右上角打开规则抽屉。
+                                    默认从题库随机抽取。若需指定各题型题量及必含知识点，请点击右上角打开规则抽屉。
                                 </p>
                             )}
                         </div>
@@ -200,23 +168,19 @@ export function ExamCreateForm() {
                                             min={1}
                                             max={50}
                                             value={count}
-                                            onChange={(e) =>
-                                                setCount(Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))
-                                            }
+                                            onChange={(e) => setCount(Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))}
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="exam-difficulty">{t.exam.difficulty || "难度"}</Label>
+                                        <Label htmlFor="exam-difficulty">{t.exam.difficulty || "难度标注"}</Label>
                                         <select
                                             id="exam-difficulty"
                                             value={difficulty}
-                                            onChange={(e) => setDifficulty(e.target.value as typeof DIFFICULTIES[number])}
+                                            onChange={(e) => setDifficulty(e.target.value as (typeof DIFFICULTIES)[number])}
                                             className="h-9 w-full rounded-md border bg-background px-3 text-sm"
                                         >
                                             {DIFFICULTIES.map((value) => (
-                                                <option key={value} value={value}>
-                                                    {difficultyLabels[value] || value}
-                                                </option>
+                                                <option key={value} value={value}>{difficultyLabels[value] || value}</option>
                                             ))}
                                         </select>
                                     </div>
@@ -224,34 +188,10 @@ export function ExamCreateForm() {
                             </>
                         )}
 
-                        <div className="space-y-2">
-                            <Label>{t.exam.pickRule || "抽题方式"}</Label>
-                            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 sm:max-w-sm">
-                                {PICK_RULES.map((value) => (
-                                    <button
-                                        key={value}
-                                        type="button"
-                                        onClick={() => setPickRule(value)}
-                                        className={`rounded px-2 py-1.5 text-sm transition-colors ${
-                                            pickRule === value
-                                                ? "bg-background shadow-sm font-medium"
-                                                : "text-muted-foreground"
-                                        }`}
-                                    >
-                                        {t.exam.pickRules?.[value] || value}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-
                         {error && <p className="text-sm text-destructive">{error}</p>}
 
                         <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
-                            {submitting ? (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                                <FileText className="mr-2 h-4 w-4" />
-                            )}
+                            {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}
                             {submitting ? "正在组卷..." : "立即出卷（原题组卷）"}
                         </Button>
                     </form>

@@ -1,49 +1,23 @@
-import { PrismaClient } from '@prisma/client';
-import { hash } from 'bcryptjs';
+import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
 async function main() {
-    const email = 'admin@localhost';
-    const password = '123456';
-    const name = 'Admin';
-
-    console.log(`Checking admin user: ${email}...`);
-
-    const existingUser = await prisma.user.findUnique({
-        where: { email },
-    });
-
-    if (existingUser) {
-        console.log(`Admin user already exists. Updating defaults...`);
-        await prisma.user.update({
-            where: { email },
-            data: {
-                educationStage: 'junior_high',
-                enrollmentYear: 2025,
-            }
-        });
+    const existing = await prisma.user.findFirst({ orderBy: { createdAt: "asc" } });
+    if (existing) {
+        console.log(`本地用户已存在: ${existing.email}`);
         return;
     }
 
-    console.log(`Admin user not found. Creating...`);
-    const hashedPassword = await hash(password, 12);
-
     const user = await prisma.user.create({
         data: {
-            email,
-            password: hashedPassword,
-            name,
-            role: 'admin',
-            isActive: true,
-            educationStage: 'junior_high',
+            email: "local@mathlib",
+            name: "本地用户",
+            educationStage: "junior_high",
             enrollmentYear: 2025,
         },
     });
-
-    console.log(`\nSuccess! Admin user created.`);
-    console.log(`Email: ${user.email}`);
-    console.log(`Password: ${password}`);
+    console.log(`已创建默认本地用户: ${user.email}`);
 }
 
 main()

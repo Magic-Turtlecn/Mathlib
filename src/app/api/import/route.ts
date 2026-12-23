@@ -1,328 +1,174 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
-import { unauthorized, internalError, badRequest, forbidden } from "@/lib/api-errors";
+import { getLocalUser } from "@/lib/local-user";
+import { badRequest, internalError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
-import { startBackgroundTask } from "@/lib/background-tasks";
-import type { BackgroundTaskHandle } from "@/lib/background-tasks";
 import { generateUniqueShortId, isShortId } from "@/lib/short-id";
-import { isPracticeResult, scheduleMasteryEvaluation } from "@/lib/mastery";
-import { findDuplicateQuestion, recordDuplicateQuestion } from "@/lib/question-deduplication";
-import { parseDifficultyStars } from "@/lib/ai/schema";
+import { findDuplicateQuestion } from "@/lib/question-deduplication";
+import { parseDifficultyStars } from "@/lib/question-schema";
 import { resolveNotebookScope } from "@/lib/notebook-scope";
-import { sanitizeFigureSvg } from "@/lib/figure-svg";
-import { sanitizeSvgAnimation } from "@/lib/svg-animation";
-import { parseLastPractice } from "@/lib/last-practice";
+import { sanitizeFigureGgb, sanitizeFigureSvg } from "@/lib/figure-svg";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
-import { EXAM_DIFFICULTIES, EXAM_SCOPES, summarizePaperStatus } from "@/lib/exam";
-import type { Prisma } from "@prisma/client";
+import { EXAM_DIFFICULTIES, summarizePaperStatus } from "@/lib/exam";
 
-const logger = createLogger('api:import');
+const logger = createLogger("api:import");
 
 interface ImportData {
     version: number;
-    exportedAt: string;
-    scope?: string;
-    user: {
-        id: string;
-        email: string;
-        name: string | null;
-        educationStage: string | null;
-        enrollmentYear: number | null;
-        role: string;
-        // version 2 起导出的偏好设置
-        confirmBeforeImport?: boolean;
+    exportedAt?: string;
+    user?: {
+        id?: string;
+        email?: string;
+        name?: string | null;
+        educationStage?: string | null;
+        enrollmentYear?: number | null;
         questionDuplicateThreshold?: number;
-        enableGeogebra?: boolean;
-        enableSvgAnimation?: boolean;
     };
-    subjects: Array<{
+    subjects?: Array<{
         id: string;
         name: string;
-        stage?: string | null;      // 旧版导出文件没有
-        subjectKey?: string | null; // 旧版导出文件没有
-        userId: string;
-        createdAt: string;
-        updatedAt: string;
+        stage?: string | null;
+        subjectKey?: string | null;
     }>;
-    customTags: Array<{
+    customTags?: Array<{
         id: string;
         name: string;
         subject: string;
         parentId: string | null;
         order: number;
         code: string | null;
-        isSystem: boolean;
-        userId: string;
-        createdAt: string;
-        updatedAt: string;
     }>;
     errorItems: Array<{
         id: string;
         shortId?: string | null;
-        userId: string;
         subjectId: string | null;
-        originalImageUrl: string;
-        ocrText: string | null;
-        questionText: string | null;
-        answerText: string | null;
-        analysis: string | null;
-        wrongAnswerText: string | null;
-        mistakeAnalysis: string | null;
-        mistakeStatus: string | null;
-        knowledgePoints: string | null;
-        source: string | null;
-        errorType: string | null;
-        userNotes: string | null;
-        masteryLevel: number;
-        gradeSemester: string | null;
-        paperLevel: string | null;
-        difficultyStars?: number | null; // 旧版导出文件没有该字段
-        questionType?: string | null;    // choice | fill_in | solution
-        hasFigure?: boolean;             // 旧版导出文件没有该字段
-        figureSvg?: string | null;       // 旧版导出文件没有该字段
-        options?: string | null;         // 选择题选项结构化 JSON
-        // 以下字段 version 2 起导入，version 1 文件中即使有也按同样规则处理
-        geogebraCommands?: string | null;
-        svgAnimation?: string | null;
-        svgAnimationEn?: string | null;
-        lastPractice?: string | null;
-        masteryProbability?: number | null;
-        masteryReason?: string | null;
-        masterySource?: string | null;
-        masteryEvaluatedAt?: string | null;
-        createdAt: string;
-        updatedAt: string;
-        tags: Array<{ id: string; name: string; subject: string }>;
-    }>;
-    reviewSchedules: Array<{
-        id: string;
-        errorItemId: string;
-        scheduledFor: string;
-        completedAt: string | null;
-        isCorrect: boolean | null;
-        createdAt: string;
-    }>;
-    practiceRecords: Array<{
-        id: string;
-        userId: string;
-        subject: string | null;
-        difficulty: string | null;
-        isCorrect: boolean | null;
-        errorItemId?: string | null;
-        result?: string | null;
+        originalImageUrl?: string;
         questionText?: string | null;
         answerText?: string | null;
         analysis?: string | null;
-        wrongAnswerText?: string | null;
-        mistakeAnalysis?: string | null;
-        originalImageUrl?: string | null;
+        knowledgePoints?: string | null;
+        userNotes?: string | null;
+        gradeSemester?: string | null;
+        paperLevel?: string | null;
+        difficultyStars?: number | null;
+        questionType?: string | null;
+        hasFigure?: boolean;
         figureSvg?: string | null;
-        source?: string;
-        examQuestionId?: string | null;
-        createdAt: string;
+        figureGgb?: string | null;
+        options?: string | null;
+        geogebraCommands?: string | null;
+        createdAt?: string;
+        updatedAt?: string;
+        tags?: Array<{ id: string; name: string; subject: string }>;
     }>;
-    examPapers?: Array<{ // version 2 起导出
+    examPapers?: Array<{
         id: string;
-        userId: string;
         title: string;
-        status: string;
-        scope: string;
-        difficulty: string;
-        requestedCount: number;
-        subjectIds: string;
-        tagNames: string | null;
-        resultsRecordedAt: string | null;
-        createdAt: string;
-        updatedAt: string;
-        questions: Array<{
+        status?: string;
+        difficulty?: string;
+        requestedCount?: number;
+        subjectIds?: string;
+        tagNames?: string | null;
+        blueprintConfig?: string | null;
+        createdAt?: string;
+        updatedAt?: string;
+        questions?: Array<{
             id: string;
             order: number;
             errorItemId: string | null;
             sourceShortId: string;
-            status: string;
-            questionText: string | null;
-            answerText: string | null;
-            analysis: string | null;
-            figureSvg: string | null;
+            questionType?: string | null;
+            status?: string;
+            questionText?: string | null;
+            answerText?: string | null;
+            analysis?: string | null;
+            figureSvg?: string | null;
             options?: string | null;
-            error: string | null;
+            error?: string | null;
         }>;
     }>;
 }
 
-// 与用户设置接口的取值范围一致，单项不合法时只跳过该项
-const PREFERENCE_SCHEMAS = {
-    confirmBeforeImport: z.boolean(),
-    questionDuplicateThreshold: z.number().min(1).max(100),
-    enableGeogebra: z.boolean(),
-    enableSvgAnimation: z.boolean(),
-};
-
-function parsePreferences(source: ImportData['user']) {
-    const preferences: Prisma.UserUpdateInput = {};
-    for (const [key, schema] of Object.entries(PREFERENCE_SCHEMAS)) {
-        const parsed = schema.safeParse(source[key as keyof typeof PREFERENCE_SCHEMAS]);
-        if (parsed.success) Object.assign(preferences, { [key]: parsed.data });
-    }
-    return preferences;
-}
-
-/** Validate and parse a date string, returning undefined if invalid */
 function safeParseDate(dateStr: string | undefined | null): Date | undefined {
     if (!dateStr) return undefined;
     const d = new Date(dateStr);
     return isNaN(d.getTime()) ? undefined : d;
 }
 
-/** 掌握概率须在 [0, 1] 内，否则视为未评估 */
-function safeMasteryProbability(val: unknown): number | null {
-    return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1 ? val : null;
-}
-
-/** 导入后重新序列化，格式不合法的暂存内容丢弃 */
-function safeLastPractice(raw: string | null | undefined): string | null {
-    const practice = parseLastPractice(raw);
-    return practice ? JSON.stringify(practice) : null;
-}
-
-/** 试卷的错题本 ID 为 JSON 数组，导入时换成新 ID，找不到的去掉 */
 function mapSubjectIds(raw: string | null | undefined, subjectIdMap: Map<string, string>): string {
     try {
-        const ids: unknown = JSON.parse(raw || '[]');
-        if (!Array.isArray(ids)) return '[]';
-        return JSON.stringify(ids.flatMap((id) => (typeof id === 'string' && subjectIdMap.has(id) ? [subjectIdMap.get(id)!] : [])));
+        const ids: unknown = JSON.parse(raw || "[]");
+        if (!Array.isArray(ids)) return "[]";
+        return JSON.stringify(ids.flatMap((id) => (typeof id === "string" && subjectIdMap.has(id) ? [subjectIdMap.get(id)!] : [])));
     } catch {
-        return '[]';
+        return "[]";
     }
-}
-
-/** Validate masteryLevel is an integer in range [0, 2] */
-function safeMasteryLevel(val: unknown): number {
-    const n = typeof val === 'number' ? val : parseInt(String(val), 10);
-    if (isNaN(n) || n < 0 || n > 2) return 0;
-    return n;
 }
 
 export async function POST(req: Request) {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-        return unauthorized("Not authenticated");
-    }
-
-    const user = await prisma.user.findUnique({
-        where: { email: session.user.email },
-    });
-
-    if (!user) {
-        return unauthorized("User not found");
-    }
-
-    const { searchParams } = new URL(req.url);
-    const importAll = searchParams.get('all') === 'true';
-
-    // 只有管理员可以导入全部数据
-    if (importAll && session.user.role !== 'admin') {
-        return forbidden("Admin role required");
-    }
-
-    let task: BackgroundTaskHandle | null = null;
     try {
-        const contentLength = req.headers.get('content-length');
+        const user = await getLocalUser();
+        const contentLength = req.headers.get("content-length");
         if (contentLength && parseInt(contentLength, 10) > 50 * 1024 * 1024) {
             return badRequest("Request body too large (max 50MB)");
         }
 
-        const body = await req.json() as ImportData;
-
-        // 验证数据格式
-        if (!body.version || !body.user || !Array.isArray(body.errorItems)) {
+        const body = (await req.json()) as ImportData;
+        if (!body.version || !Array.isArray(body.errorItems)) {
             return badRequest("Invalid import data format");
-        }
-
-        // 非管理员模式：验证导出数据属于当前用户
-        if (!importAll && body.user.email !== user.email) {
-            return badRequest("Import data does not belong to current user");
         }
 
         const stats = {
             subjectsCreated: 0,
             tagsCreated: 0,
             errorItemsCreated: 0,
-            reviewSchedulesCreated: 0,
             examPapersCreated: 0,
-            preferencesRestored: false,
-            practiceRecordsCreated: 0,
             tagsLinked: 0,
             duplicateErrorItems: 0,
+            preferencesRestored: false,
         };
-        const masteryIds = new Set<string>();
-        // 已带掌握概率导入的新题无需重新评估
-        const evaluatedIds = new Set<string>();
 
-        // 使用事务确保数据一致性
-        task = startBackgroundTask({ userId: user.id, kind: 'data_import' });
         await prisma.$transaction(async (tx) => {
-            // 0. 偏好设置只在导出文件属于当前账户时还原
-            const preferences = body.user.email === user.email ? parsePreferences(body.user) : {};
-            if (Object.keys(preferences).length > 0) {
-                await tx.user.update({ where: { id: user.id }, data: preferences });
+            const thresholdParsed = z.number().min(1).max(100).safeParse(body.user?.questionDuplicateThreshold);
+            if (thresholdParsed.success) {
+                await tx.user.update({
+                    where: { id: user.id },
+                    data: { questionDuplicateThreshold: thresholdParsed.data },
+                });
                 stats.preferencesRestored = true;
             }
 
-            // 1. 导入 subjects
             const subjectIdMap = new Map<string, string>();
-            for (const subject of (body.subjects || [])) {
-                const targetUserId = importAll ? subject.userId : user.id;
-                const existing = await tx.subject.findFirst({
-                    where: { name: subject.name, userId: targetUserId },
-                });
+            for (const subject of body.subjects || []) {
+                const existing = await tx.subject.findFirst({ where: { name: subject.name, userId: user.id } });
                 if (existing) {
                     subjectIdMap.set(subject.id, existing.id);
                 } else {
-                    // 旧版导出文件没有学段和学科：学段按小学，学科由名称推断
                     const scope = resolveNotebookScope(subject);
                     const created = await tx.subject.create({
-                        data: {
-                            name: subject.name,
-                            stage: scope.stage,
-                            subjectKey: scope.subject,
-                            userId: targetUserId,
-                        },
+                        data: { name: subject.name, stage: scope.stage, subjectKey: scope.subject, userId: user.id },
                     });
                     subjectIdMap.set(subject.id, created.id);
                     stats.subjectsCreated++;
                 }
             }
 
-            // 2. 导入 custom tags
             const tagIdMap = new Map<string, string>();
-            for (const tag of (body.customTags || [])) {
-                const targetUserId = importAll ? tag.userId : user.id;
+            for (const tag of body.customTags || []) {
                 const existing = await tx.knowledgeTag.findFirst({
-                    where: {
-                        name: tag.name,
-                        userId: targetUserId,
-                        isSystem: false,
-                    },
+                    where: { name: tag.name, userId: user.id, isSystem: false },
                 });
                 if (existing) {
                     tagIdMap.set(tag.id, existing.id);
                 } else {
-                    let newParentId: string | undefined;
-                    if (tag.parentId && tagIdMap.has(tag.parentId)) {
-                        newParentId = tagIdMap.get(tag.parentId);
-                    }
-
+                    const newParentId = tag.parentId && tagIdMap.has(tag.parentId) ? tagIdMap.get(tag.parentId) : undefined;
                     const created = await tx.knowledgeTag.create({
                         data: {
                             name: tag.name,
-                            subject: tag.subject,
+                            subject: tag.subject || "math",
                             isSystem: false,
-                            userId: targetUserId,
+                            userId: user.id,
                             parentId: newParentId,
                             order: tag.order || 0,
                             code: tag.code,
@@ -333,268 +179,133 @@ export async function POST(req: Request) {
                 }
             }
 
-            // 3. 预加载所有需要的 tags（批量查询，避免 N+1）
             const allTagNames = new Set<string>();
             for (const item of body.errorItems) {
-                if (item.tags) {
-                    for (const tag of item.tags) {
-                        allTagNames.add(tag.name);
-                    }
-                }
+                for (const tag of item.tags || []) allTagNames.add(tag.name);
             }
-            // 批量查询：系统 tag + 所有用户的自定义 tag
             const preloadedTags = await tx.knowledgeTag.findMany({
                 where: {
                     name: { in: Array.from(allTagNames) },
-                    OR: [
-                        { isSystem: true },
-                        ...(importAll ? [] : [{ userId: user.id }]),
-                    ],
+                    OR: [{ isSystem: true }, { userId: user.id }],
                 },
             });
             const tagNameMap = new Map<string, string>();
             for (const tag of preloadedTags) {
-                if (!tagNameMap.has(tag.name) || (!importAll && tag.userId === user.id)) {
+                if (!tagNameMap.has(tag.name) || tag.userId === user.id) {
                     tagNameMap.set(tag.name, tag.id);
                 }
             }
 
-            // 4. 导入 error items
             const errorItemIdMap = new Map<string, string>();
-            const errorItemOwnerMap = new Map<string, string>();
             for (const item of body.errorItems) {
-                const targetUserId = importAll ? item.userId : user.id;
-                errorItemOwnerMap.set(item.id, targetUserId);
                 const newSubjectId = item.subjectId ? subjectIdMap.get(item.subjectId) : undefined;
-
-                const duplicate = await findDuplicateQuestion(tx, targetUserId, item);
+                const duplicate = await findDuplicateQuestion(tx, user.id, item);
                 if (duplicate) {
-                    const existing = await recordDuplicateQuestion(tx, targetUserId, duplicate, item);
-                    // 后续复习计划和练习历史映射到原题，保留本次导入的错误快照。
-                    errorItemIdMap.set(item.id, existing.id);
-                    masteryIds.add(existing.id);
+                    errorItemIdMap.set(item.id, duplicate.id);
                     stats.duplicateErrorItems++;
-                    stats.practiceRecordsCreated++;
                     continue;
                 }
 
-                // 尽量保留导出数据中的短 ID，冲突时重新生成
                 const keepShortId = isShortId(item.shortId)
                     && !(await tx.errorItem.findUnique({ where: { shortId: item.shortId }, select: { id: true } }));
                 const difficultyStars = parseDifficultyStars(item.difficultyStars);
-                const masteryProbability = safeMasteryProbability(item.masteryProbability);
-                const masteryEvaluatedAt = masteryProbability === null ? undefined : safeParseDate(item.masteryEvaluatedAt);
+                const figureSvg = sanitizeFigureSvg(item.figureSvg);
+                const figureGgb = figureSvg ? sanitizeFigureGgb(item.figureGgb) : null;
+
                 const created = await tx.errorItem.create({
                     data: {
                         shortId: keepShortId ? item.shortId : await generateUniqueShortId(tx),
-                        userId: targetUserId,
+                        userId: user.id,
                         subjectId: newSubjectId || undefined,
-                        originalImageUrl: item.originalImageUrl || '',
-                        ocrText: item.ocrText,
+                        originalImageUrl: item.originalImageUrl || "",
                         questionText: item.questionText,
                         answerText: item.answerText,
                         analysis: item.analysis,
-                        wrongAnswerText: item.wrongAnswerText,
-                        mistakeAnalysis: item.mistakeAnalysis,
-                        mistakeStatus: item.mistakeStatus,
                         knowledgePoints: item.knowledgePoints,
-                        source: item.source,
-                        errorType: item.errorType,
                         userNotes: item.userNotes,
-                        masteryLevel: safeMasteryLevel(item.masteryLevel),
                         gradeSemester: item.gradeSemester,
                         paperLevel: item.paperLevel ?? getDefaultPaperLevel(difficultyStars),
                         difficultyStars,
-                        questionType: item.questionType || 'solution',
-                        hasFigure: item.hasFigure === true || sanitizeFigureSvg(item.figureSvg) !== null,
-                        figureSvg: sanitizeFigureSvg(item.figureSvg),
-                        options: typeof item.options === 'string' && item.options ? item.options : null,
-                        geogebraCommands: typeof item.geogebraCommands === 'string' && item.geogebraCommands ? item.geogebraCommands : null,
-                        svgAnimation: sanitizeSvgAnimation(item.svgAnimation),
-                        svgAnimationEn: sanitizeSvgAnimation(item.svgAnimationEn),
-                        lastPractice: safeLastPractice(item.lastPractice),
-                        // 掌握概率与评估时间成对保留，缺任一项则导入后重新评估
-                        ...(masteryProbability !== null && masteryEvaluatedAt ? {
-                            masteryProbability,
-                            masteryReason: item.masteryReason ?? null,
-                            masterySource: item.masterySource === 'ai' || item.masterySource === 'rule' ? item.masterySource : null,
-                            masteryEvaluatedAt,
-                        } : {}),
+                        questionType: item.questionType || "solution",
+                        hasFigure: item.hasFigure === true || figureSvg !== null,
+                        figureSvg,
+                        figureGgb,
+                        options: typeof item.options === "string" && item.options ? item.options : null,
+                        geogebraCommands: typeof item.geogebraCommands === "string" && item.geogebraCommands ? item.geogebraCommands : null,
                         createdAt: safeParseDate(item.createdAt),
                         updatedAt: safeParseDate(item.updatedAt),
                     },
                 });
                 errorItemIdMap.set(item.id, created.id);
-                if (created.masteryEvaluatedAt) evaluatedIds.add(created.id);
                 stats.errorItemsCreated++;
 
-                // 关联 tags
                 if (item.tags && item.tags.length > 0) {
                     const tagConnections: { id: string }[] = [];
                     for (const tag of item.tags) {
-                        if (tagIdMap.has(tag.id)) {
-                            tagConnections.push({ id: tagIdMap.get(tag.id)! });
-                        } else if (tagNameMap.has(tag.name)) {
-                            tagConnections.push({ id: tagNameMap.get(tag.name)! });
-                        }
+                        if (tagIdMap.has(tag.id)) tagConnections.push({ id: tagIdMap.get(tag.id)! });
+                        else if (tagNameMap.has(tag.name)) tagConnections.push({ id: tagNameMap.get(tag.name)! });
                     }
-
                     if (tagConnections.length > 0) {
                         await tx.errorItem.update({
                             where: { id: created.id },
-                            data: {
-                                tags: { connect: tagConnections },
-                            },
+                            data: { tags: { connect: tagConnections } },
                         });
                         stats.tagsLinked += tagConnections.length;
                     }
                 }
             }
 
-            // 5. 导入 review schedules
-            for (const schedule of (body.reviewSchedules || [])) {
-                const newErrorItemId = errorItemIdMap.get(schedule.errorItemId);
-                if (newErrorItemId) {
-                    const scheduledFor = safeParseDate(schedule.scheduledFor);
-                    if (scheduledFor) {
-                        // 去重：同一 errorItem + 相同 scheduledFor 视为重复
-                        const existingSchedule = await tx.reviewSchedule.findFirst({
-                            where: {
-                                errorItemId: newErrorItemId,
-                                scheduledFor,
-                            },
-                        });
-                        if (existingSchedule) continue;
-
-                        await tx.reviewSchedule.create({
-                            data: {
-                                errorItemId: newErrorItemId,
-                                scheduledFor,
-                                completedAt: safeParseDate(schedule.completedAt),
-                                isCorrect: schedule.isCorrect,
-                            },
-                        });
-                        stats.reviewSchedulesCreated++;
-                    }
-                }
-            }
-
-            // 6. 导入试卷：同一用户下标题和创建时间都相同视为已导入过，只建立题目映射
-            const examQuestionIdMap = new Map<string, string>();
-            const examQuestionOwnerMap = new Map<string, string>();
-            for (const paper of (body.examPapers || [])) {
-                const targetUserId = importAll ? paper.userId : user.id;
+            for (const paper of body.examPapers || []) {
                 const questions = Array.isArray(paper.questions) ? paper.questions : [];
                 const createdAt = safeParseDate(paper.createdAt);
                 const existing = createdAt && await tx.examPaper.findFirst({
-                    where: { userId: targetUserId, title: paper.title, createdAt },
-                    select: { questions: { select: { id: true, order: true } } },
+                    where: { userId: user.id, title: paper.title, createdAt },
+                    select: { id: true },
                 });
-                if (existing) {
-                    for (const question of questions) {
-                        const matched = existing.questions.find((candidate) => candidate.order === question.order);
-                        if (matched) {
-                            examQuestionIdMap.set(question.id, matched.id);
-                            examQuestionOwnerMap.set(question.id, targetUserId);
-                        }
-                    }
-                    continue;
-                }
+                if (existing) continue;
 
-                // 导出时还在生成的题目不会继续生成，按失败处理，可在试卷页重新生成
-                const statuses = questions.map((question) => (question.status === 'ready' ? 'ready' : 'failed'));
+                const statuses = questions.map((q) => (q.status === "ready" ? "ready" : "failed"));
                 const created = await tx.examPaper.create({
                     data: {
-                        userId: targetUserId,
-                        title: String(paper.title || ''),
-                        status: statuses.length > 0 ? summarizePaperStatus(statuses) : 'failed',
-                        scope: (EXAM_SCOPES as readonly string[]).includes(paper.scope) ? paper.scope : 'all',
-                        difficulty: (EXAM_DIFFICULTIES as readonly string[]).includes(paper.difficulty) ? paper.difficulty : 'medium',
-                        requestedCount: Number.isInteger(paper.requestedCount) && paper.requestedCount > 0 ? paper.requestedCount : questions.length,
+                        userId: user.id,
+                        title: String(paper.title || ""),
+                        status: statuses.length > 0 ? summarizePaperStatus(statuses) : "failed",
+                        difficulty: (EXAM_DIFFICULTIES as readonly string[]).includes(paper.difficulty || "") ? paper.difficulty! : "medium",
+                        requestedCount: Number.isInteger(paper.requestedCount) && (paper.requestedCount ?? 0) > 0 ? paper.requestedCount! : questions.length,
                         subjectIds: mapSubjectIds(paper.subjectIds, subjectIdMap),
-                        tagNames: typeof paper.tagNames === 'string' ? paper.tagNames : null,
-                        resultsRecordedAt: safeParseDate(paper.resultsRecordedAt),
+                        tagNames: typeof paper.tagNames === "string" ? paper.tagNames : null,
+                        blueprintConfig: typeof paper.blueprintConfig === "string" ? paper.blueprintConfig : null,
                         createdAt,
                         updatedAt: safeParseDate(paper.updatedAt),
                     },
                 });
                 for (const [index, question] of questions.entries()) {
-                    const errorItemId = question.errorItemId && errorItemOwnerMap.get(question.errorItemId) === targetUserId
-                        ? errorItemIdMap.get(question.errorItemId) : undefined;
-                    const createdQuestion = await tx.examQuestion.create({
+                    const errorItemId = question.errorItemId ? errorItemIdMap.get(question.errorItemId) : undefined;
+                    await tx.examQuestion.create({
                         data: {
                             paperId: created.id,
                             order: Number.isInteger(question.order) ? question.order : index,
                             errorItemId,
-                            sourceShortId: String(question.sourceShortId || ''),
+                            sourceShortId: String(question.sourceShortId || ""),
+                            questionType: question.questionType || null,
                             status: statuses[index],
                             questionText: question.questionText,
                             answerText: question.answerText,
                             analysis: question.analysis,
                             figureSvg: sanitizeFigureSvg(question.figureSvg),
-                            options: typeof question.options === 'string' && question.options ? question.options : null,
+                            options: typeof question.options === "string" && question.options ? question.options : null,
                             error: question.error,
                         },
                     });
-                    examQuestionIdMap.set(question.id, createdQuestion.id);
-                    examQuestionOwnerMap.set(question.id, targetUserId);
                 }
                 stats.examPapersCreated++;
             }
+        }, { timeout: 60000 });
 
-            // 7. 导入 practice records
-            for (const record of (body.practiceRecords || [])) {
-                const targetUserId = importAll ? record.userId : user.id;
-                const errorItemId = record.errorItemId && errorItemOwnerMap.get(record.errorItemId) === targetUserId
-                    ? errorItemIdMap.get(record.errorItemId) : undefined;
-                const result = isPracticeResult(record.result) ? record.result : undefined;
-                const examQuestionId = record.examQuestionId && examQuestionOwnerMap.get(record.examQuestionId) === targetUserId
-                    ? examQuestionIdMap.get(record.examQuestionId) : undefined;
-                await tx.practiceRecord.create({
-                    data: {
-                        userId: targetUserId,
-                        subject: record.subject,
-                        difficulty: record.difficulty,
-                        isCorrect: record.isCorrect,
-                        ...(errorItemId ? {
-                            errorItemId,
-                            result,
-                            questionText: record.questionText,
-                            answerText: record.answerText,
-                            analysis: record.analysis,
-                            wrongAnswerText: record.wrongAnswerText,
-                            mistakeAnalysis: record.mistakeAnalysis,
-                            originalImageUrl: record.originalImageUrl,
-                            figureSvg: sanitizeFigureSvg(record.figureSvg),
-                            source: ['practice', 'manual', 'exam', 'duplicate_import'].includes(record.source || '') ? record.source : 'practice',
-                            examQuestionId,
-                        } : {}),
-                        createdAt: safeParseDate(record.createdAt),
-                    },
-                });
-                stats.practiceRecordsCreated++;
-                if (errorItemId && result && !evaluatedIds.has(errorItemId)) masteryIds.add(errorItemId);
-            }
-        }, {
-            timeout: 60000,
-        });
-
-        if (masteryIds.size) scheduleMasteryEvaluation([...masteryIds]);
-        task.succeed();
-
-        logger.info({
-            userId: user.id,
-            scope: importAll ? 'all' : 'user',
-            ...stats,
-        }, 'Data import completed');
-
-        return NextResponse.json({
-            success: true,
-            stats,
-        });
+        logger.info({ ...stats }, "Data import completed");
+        return NextResponse.json({ success: true, stats });
     } catch (error) {
-        task?.fail(error);
-        logger.error({ error, userId: user.id }, 'Import failed');
+        logger.error({ error }, "Import failed");
         return internalError("Failed to import data");
     }
 }

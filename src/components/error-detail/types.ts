@@ -5,22 +5,17 @@ export interface KnowledgeTag {
     name: string;
 }
 
-/** 错题详情页使用的错题数据（GET /api/error-items/[id]） */
+/** 题目详情页数据（GET /api/error-items/[id]） */
 export interface ErrorItemDetail {
     id: string;
     shortId?: string | null;
     questionText: string;
     answerText: string;
     analysis: string;
-    wrongAnswerText?: string | null;
-    mistakeAnalysis?: string | null;
-    mistakeStatus?: string | null;
-    knowledgePoints: string; // 保留兼容旧数据
-    tags: KnowledgeTag[]; // 新的标签关联
-    masteryLevel: number;
+    knowledgePoints: string;
+    tags: KnowledgeTag[];
     originalImageUrl: string;
     referenceImageUrl?: string | null;
-    wrongAnswerImageUrl?: string | null;
     userNotes: string | null;
     subjectId?: string | null;
     subject?: {
@@ -33,11 +28,9 @@ export interface ErrorItemDetail {
     difficultyStars?: number | null;
     hasFigure?: boolean;
     figureSvg?: string | null;
+    figureGgb?: string | null;
     options?: string | null;
     geogebraCommands?: string | null;
-    svgAnimation?: string | null;    // 中文版动画讲解
-    svgAnimationEn?: string | null;  // 英文版动画讲解
 }
 
-/** 局部更新错题，同时合并到页面状态 */
 export type UpdateErrorItem = (fields: Partial<ErrorItemDetail>) => void;

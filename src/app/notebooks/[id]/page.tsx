@@ -9,7 +9,6 @@ import { Plus, Pencil } from "lucide-react";
 import Link from "next/link";
 import { ErrorList } from "@/components/error-list";
 import { RenameNotebookDialog } from "@/components/rename-notebook-dialog";
-import { RetagNotebookButton } from "@/components/retag-notebook-button";
 import { NotebookScopeLabel } from "@/components/notebook-scope-label";
 
 import { Notebook } from "@/types/api";
@@ -28,8 +27,6 @@ export default function NotebookDetailPage() {
     usePageTitle(t.notebooks.title, notebook?.name);
     const [loading, setLoading] = useState(true);
     const [renameDialogOpen, setRenameDialogOpen] = useState(false);
-    // 批量重新生成知识点后递增，用于刷新题目列表
-    const [listVersion, setListVersion] = useState(0);
 
     const fetchNotebook = useCallback(async (id: string) => {
         try {
@@ -88,19 +85,16 @@ export default function NotebookDetailPage() {
                         </>
                     }
                     actions={
-                        <>
-                            <RetagNotebookButton notebookId={notebook.id} onFinished={() => setListVersion(v => v + 1)} />
-                            <Link href={`/notebooks/${notebook.id}/add`}>
-                                <Button aria-label={t.notebooks?.addError || "Add Error"}>
-                                    <Plus className="h-4 w-4" />
-                                    <span className="hidden sm:inline">{t.notebooks?.addError || "Add Error"}</span>
-                                </Button>
-                            </Link>
-                        </>
+                        <Link href={`/notebooks/${notebook.id}/add`}>
+                            <Button aria-label={t.notebooks?.addError || "Add Error"}>
+                                <Plus className="h-4 w-4" />
+                                <span className="hidden sm:inline">{t.notebooks?.addError || "Add Error"}</span>
+                            </Button>
+                        </Link>
                     }
                 />
 
-                <ErrorList key={listVersion} subjectId={notebook.id} subjectName={notebook.name} />
+                <ErrorList subjectId={notebook.id} subjectName={notebook.name} />
 
                 <RenameNotebookDialog
                     open={renameDialogOpen}

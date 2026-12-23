@@ -19,7 +19,6 @@ const { DatabaseSync } = require('node:sqlite') as {
 const launcher = require('../../../packaging/runtime/launcher.js') as {
     parseArgs: (argv: string[]) => { port?: string; host?: string; dataDir?: string };
     sqliteUrl: (file: string) => string;
-    ensureSecret: (dataDir: string) => string;
     listMigrationNames: (migrationsDir: string) => string[];
     hasPendingMigrations: (dbFile: string, migrationsDir: string) => boolean;
 };
@@ -41,22 +40,6 @@ describe('package launcher', () => {
     it('SQLite 地址使用正斜杠', () => {
         const file = ['data', 'wrong-notebook.db'].join(path.sep);
         expect(launcher.sqliteUrl(file)).toBe('file:data/wrong-notebook.db');
-    });
-
-    it('会话密钥首次生成后保持不变，空文件会被重新生成', () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-secret-'));
-        try {
-            const first = launcher.ensureSecret(dir);
-            expect(first).toMatch(/^[A-Za-z0-9+/]{43}=$/);
-            expect(launcher.ensureSecret(dir)).toBe(first);
-
-            fs.writeFileSync(path.join(dir, '.nextauth_secret'), '');
-            const regenerated = launcher.ensureSecret(dir);
-            expect(regenerated).not.toBe('');
-            expect(fs.readFileSync(path.join(dir, '.nextauth_secret'), 'utf8')).toBe(regenerated);
-        } finally {
-            fs.rmSync(dir, { recursive: true, force: true });
-        }
     });
 
     it('仅在缺少迁移、存在未完成记录或新增迁移目录时返回需要迁移', () => {

@@ -171,9 +171,9 @@ async function main() {
             associationsByItem.set(assoc.errorItemId, list);
         }
 
-        // 获取第一个 admin 用户用于创建自定义标签
+        // 获取本地用户用于创建自定义标签
         const adminUser = await tx.user.findFirst({
-            where: { role: 'admin' },
+            orderBy: { createdAt: 'asc' },
             select: { id: true }
         });
 

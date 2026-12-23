@@ -35,7 +35,7 @@ export function AboutSettings() {
             <div className="space-y-2">
                 <h3 className="text-2xl font-bold">{t.app?.title || "Mathlib"}</h3>
                 <p className="text-muted-foreground text-sm">
-                    {t.settings?.about?.desc || "基于 AI 的初中数学题库与知识库系统"}
+                    {t.settings?.about?.desc || "专注于初中数学的本地题库与组卷系统"}
                 </p>
             </div>
 

@@ -10,9 +10,9 @@ Mathlib 当前版本以 **Windows 桌面安装包**为主要发布产物（由 `
 
 桌面端运行同一份 Next.js standalone 服务端与通用启动器 `packaging/runtime/launcher.js`：
 
-- **纯本地免登录**：桌面壳 `packaging/desktop/main.js` 启动服务端时注入 `SINGLE_USER_MODE=true` 与 `NEXT_PUBLIC_SINGLE_USER=true`，无需登录即可直接进入系统。
-- **首次启动与增量迁移**：首次启动复制预置数据库（含默认管理员记录与初中数学标准知识点标签库）；后续每次启动执行 `prisma migrate deploy`，只做增量迁移，保留已有数据。
-- **数据隔离**：数据库、`config/app-config.json` 和会话密钥均保存在系统应用数据目录，安装目录可保持只读，卸载或更新不会删除数据。
+- **纯本地免登录**：系统采用纯本地单用户架构（由 `src/lib/local-user.ts` 自动初始化默认本地用户），打开即可直接进入系统。
+- **首次启动与增量迁移**：首次启动复制预置数据库（含初中数学标准知识点标签库）；后续每次启动按需执行 `prisma migrate deploy`，只做增量迁移，保留已有数据。
+- **数据隔离**：数据库、`config/app-config.json` 与 GeoGebra 离线包缓存均保存在系统应用数据目录，安装目录可保持只读，卸载或更新不会删除数据。
 
 ## Windows 桌面版详情
 
@@ -35,5 +35,3 @@ node scripts/package/build.mjs desktop --win --x64    # 输出到 dist/desktop/r
 ```
 
 构建完成后，安装包位于 `dist/desktop/release/` 目录（包含 `Mathlib-Win-Setup-<版本>-x64.exe`、`latest.yml`、`*.blockmap` 以及解包目录 `win-unpacked/`）。
-
-> 注：仓库 `packaging/` 目录下还保留了来源于上游项目的 `npm/`、`fnos/`、`android/` 等多平台打包配置与脚本，当前 `.github/workflows/packages.yml` 仅启用了 Windows x64 桌面端构建与 Release 上传。

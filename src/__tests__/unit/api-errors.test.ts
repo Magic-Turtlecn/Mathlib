@@ -216,7 +216,6 @@ describe('lib/api-errors', () => {
         it('应该包含服务器错误代码', () => {
             expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR');
             expect(ErrorCode.DATABASE_ERROR).toBe('DATABASE_ERROR');
-            expect(ErrorCode.AI_ERROR).toBe('AI_ERROR');
         });
     });
 });

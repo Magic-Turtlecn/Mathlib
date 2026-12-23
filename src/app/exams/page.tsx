@@ -26,10 +26,8 @@ export default function ExamsPage() {
     const [showForm, setShowForm] = useState(false);
 
     useEffect(() => {
-        frontendLogger.info("[ExamsPage]", "Loading exams list...");
         apiClient.get<ExamPaperSummary[]>("/api/exams")
             .then((data) => {
-                frontendLogger.info("[ExamsPage]", "Loaded exams", { count: data.length });
                 setPapers(data);
                 if (data.length === 0) setShowForm(true);
             })
@@ -39,7 +37,7 @@ export default function ExamsPage() {
             });
     }, []);
 
-    const difficultyLabels = t.practice.difficulty as Record<string, string>;
+    const difficultyLabels = t.exam.difficulties as Record<string, string>;
 
     return (
         <main className="mx-auto min-h-screen max-w-6xl px-4 py-6 md:px-8 md:py-8">
@@ -79,9 +77,7 @@ export default function ExamsPage() {
                                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                                                 <span>{formatDateTime(paper.createdAt, "yyyy-MM-dd HH:mm", timeZone)}</span>
                                                 <span>{t.exam.questionCount.replace("{count}", String(paper.questionCount))}</span>
-                                                <span>{t.exam.scopes[paper.scope]}</span>
                                                 <span>{difficultyLabels[paper.difficulty] || paper.difficulty}</span>
-                                                <span>{paper.recordedCount > 0 ? t.exam.recorded : t.exam.notRecorded}</span>
                                             </div>
                                         </CardContent>
                                     </Card>

@@ -1,20 +1,15 @@
 #!/usr/bin/env node
 /**
- * wrong-notebook 安装包通用启动器（npm、桌面端、飞牛OS 共用）
+ * Mathlib 桌面端内置服务启动器
  *
- * 与 docker-entrypoint.sh 的行为保持一致：
- *   1. 准备数据目录：数据库、配置文件、NextAuth 密钥都放在数据目录，安装目录可以只读
- *   2. 首次运行时复制打包时预置的数据库（含管理员账号和系统标签）
- *   3. 每次启动执行 prisma migrate deploy，只做增量迁移，保留已有数据
+ *   1. 准备数据目录：数据库、配置文件都放在 userData/data
+ *   2. 首次运行时复制打包时预置的数据库（含标准数学知识点标签）
+ *   3. 每次启动按需执行 prisma migrate deploy，只做增量迁移，保留已有数据
  *   4. 在当前进程内启动 Next.js standalone 服务
- *
- * 用法：node launcher.js [--port 3000] [--host 0.0.0.0] [--data-dir 目录]
- * 也可用环境变量 PORT、HOSTNAME、WRONG_NOTEBOOK_HOME 指定。
  */
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const APP_DIR = __dirname;
@@ -35,7 +30,7 @@ function parseArgs(argv) {
 
 function defaultDataDir() {
     if (process.env.WRONG_NOTEBOOK_HOME) return process.env.WRONG_NOTEBOOK_HOME;
-    return path.join(os.homedir(), '.wrong-notebook');
+    return path.join(os.homedir(), '.mathlib');
 }
 
 function appVersion() {
@@ -46,35 +41,6 @@ function appVersion() {
     }
 }
 
-/** NextAuth 会话密钥：首次运行随机生成并保存，之后保持不变，避免重启后登录失效 */
-function ensureSecret(dataDir) {
-    const file = path.join(dataDir, '.nextauth_secret');
-    const saved = readTextIfExists(file).trim();
-    if (saved) return saved;
-    const secret = crypto.randomBytes(32).toString('base64');
-    try {
-        // wx：文件已存在时失败，不覆盖同时启动的另一个进程刚生成的密钥
-        fs.writeFileSync(file, secret, { mode: 0o600, flag: 'wx' });
-    } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        const other = readTextIfExists(file).trim();
-        if (other) return other;
-        // 已有的是空文件，直接覆盖
-        fs.writeFileSync(file, secret, { mode: 0o600 });
-    }
-    return secret;
-}
-
-function readTextIfExists(file) {
-    try {
-        return fs.readFileSync(file, 'utf8');
-    } catch (error) {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-    }
-}
-
-/** Prisma 的 SQLite 地址统一使用正斜杠，Windows 盘符路径也可用 */
 function sqliteUrl(file) {
     return `file:${file.split(path.sep).join('/')}`;
 }
@@ -91,7 +57,6 @@ function runPrisma(args, env) {
     return result.status === 0;
 }
 
-/** npm 安装时 Prisma Client 由 postinstall 生成；被 --ignore-scripts 跳过时在这里补生成 */
 function ensurePrismaClient(env) {
     let clientDir;
     try {
@@ -100,24 +65,18 @@ function ensurePrismaClient(env) {
         clientDir = null;
     }
     if (clientDir && fs.existsSync(path.join(clientDir, 'schema.prisma'))) return;
-    console.log('[wrong-notebook] 正在生成 Prisma Client...');
+    console.log('[mathlib] 正在生成 Prisma Client...');
     if (!runPrisma(['generate', '--schema', path.join(APP_DIR, 'prisma', 'schema.prisma')], env)) {
         throw new Error('Prisma Client 生成失败，请检查安装目录是否可写');
     }
 }
 
-/**
- * Turbopack 把 serverExternalPackages 编译成带哈希的别名（如 @prisma/client-2c3a283f134fdcb6），
- * standalone 用 .next/node_modules 下的符号链接指向真实包。npm 打包会丢弃该目录，
- * 飞牛OS 打包也不接受符号链接，因此安装包不带这些链接，改为在解析失败时去掉哈希后缀再解析。
- */
 function installExternalAliasResolver() {
     const Module = require('node:module');
     if (typeof Module.registerHooks !== 'function') {
         throw new Error(`需要 Node.js 22.15 或更高版本（当前 ${process.version}）`);
     }
     const alias = /^((?:@[^/]+\/)?[^/]+)-[0-9a-f]{16}(\/.*)?$/;
-    // 同时作用于 require 和 import（bcryptjs 3 为 ESM，由 import() 加载）
     Module.registerHooks({
         resolve(specifier, context, nextResolve) {
             try {
@@ -131,9 +90,6 @@ function installExternalAliasResolver() {
     });
 }
 
-/**
- * 安装包只保留 .prisma/client 里的一份查询引擎，让 Prisma CLI 也使用它，避免运行迁移时联网下载
- */
 function useBundledQueryEngine(env) {
     if (env.PRISMA_QUERY_ENGINE_LIBRARY) return;
     try {
@@ -141,11 +97,10 @@ function useBundledQueryEngine(env) {
         const engine = fs.readdirSync(clientDir).find((name) => /^(lib)?query_engine-.*\.node$/.test(name));
         if (engine) env.PRISMA_QUERY_ENGINE_LIBRARY = path.join(clientDir, engine);
     } catch {
-        // npm 安装且尚未生成 Prisma Client 时交给 Prisma 自行查找
+        // 交由 Prisma 自行查找
     }
 }
 
-/** 读取迁移目录中的所有合法迁移名（按名称排序） */
 function listMigrationNames(migrationsDir) {
     if (!fs.existsSync(migrationsDir)) return [];
     return fs.readdirSync(migrationsDir, { withFileTypes: true })
@@ -154,10 +109,6 @@ function listMigrationNames(migrationsDir) {
         .sort();
 }
 
-/**
- * 轻量判断是否存在未应用的数据库迁移，避免每次冷/热启动都拉起 Prisma CLI 与 schema-engine。
- * 任一校验异常或缺少迁移记录时回退为 true，交由 `prisma migrate deploy` 兜底。
- */
 function hasPendingMigrations(dbFile, migrationsDir) {
     const expectedNames = listMigrationNames(migrationsDir);
     if (expectedNames.length === 0) return false;
@@ -177,23 +128,15 @@ function hasPendingMigrations(dbFile, migrationsDir) {
             .all();
         const appliedNames = new Set();
         for (const row of rows) {
-            if (row.finished_at == null && row.rolled_back_at == null) {
-                return true;
-            }
-            if (row.finished_at != null && row.rolled_back_at == null) {
-                appliedNames.add(row.migration_name);
-            }
+            if (row.finished_at == null && row.rolled_back_at == null) return true;
+            if (row.finished_at != null && row.rolled_back_at == null) appliedNames.add(row.migration_name);
         }
         return expectedNames.some((name) => !appliedNames.has(name));
     } catch {
         return true;
     } finally {
         if (db) {
-            try {
-                db.close();
-            } catch {
-                // 忽略只读连接关闭异常
-            }
+            try { db.close(); } catch { /* ignore */ }
         }
     }
 }
@@ -211,14 +154,10 @@ function prepare(options = {}) {
         NEXT_TELEMETRY_DISABLED: '1',
         DATABASE_URL: sqliteUrl(dbFile),
         CONFIG_DIR: configDir,
-        NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET || ensureSecret(dataDir),
-        AUTH_TRUST_HOST: process.env.AUTH_TRUST_HOST || 'true',
         PRESERVE_EXISTING_DATA: 'true',
         PRISMA_HIDE_UPDATE_MESSAGE: 'true',
         APP_VERSION: process.env.APP_VERSION || version,
         WRONG_NOTEBOOK_HOME: dataDir,
-        SINGLE_USER_MODE: process.env.SINGLE_USER_MODE || 'true',
-        NEXT_PUBLIC_SINGLE_USER: process.env.NEXT_PUBLIC_SINGLE_USER || 'true',
     };
 
     ensurePrismaClient(env);
@@ -227,19 +166,19 @@ function prepare(options = {}) {
     if (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0) {
         const seed = path.join(APP_DIR, 'prisma', 'seed.db');
         if (fs.existsSync(seed)) {
-            console.log('[wrong-notebook] 初始化数据库（预置数据结构与系统知识点）');
+            console.log('[mathlib] 初始化数据库（预置数据结构与系统知识点）');
             fs.copyFileSync(seed, dbFile);
         }
     }
 
     const migrationsDir = path.join(APP_DIR, 'prisma', 'migrations');
     if (hasPendingMigrations(dbFile, migrationsDir)) {
-        console.log('[wrong-notebook] 正在执行数据库迁移...');
+        console.log('[mathlib] 正在执行数据库迁移...');
         if (!runPrisma(['migrate', 'deploy', '--schema', path.join(APP_DIR, 'prisma', 'schema.prisma')], env)) {
             throw new Error('数据库迁移失败，已停止启动');
         }
     } else {
-        console.log('[wrong-notebook] 数据库结构已是最新，跳过重复迁移检查');
+        console.log('[mathlib] 数据库结构已是最新，跳过重复迁移检查');
     }
     return { dataDir, dbFile, env, version };
 }
@@ -249,11 +188,10 @@ function start(options = {}) {
     const port = String(options.port || process.env.PORT || DEFAULT_PORT);
     const host = options.host || process.env.HOSTNAME || '0.0.0.0';
     Object.assign(process.env, env, { PORT: port, HOSTNAME: host });
-    console.log(`[wrong-notebook] v${version} 数据目录：${dataDir}`);
+    console.log(`[mathlib] v${version} 数据目录：${dataDir}`);
     const shownHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
-    console.log(`[wrong-notebook] 访问地址：http://${shownHost}:${port}`);
+    console.log(`[mathlib] 访问地址：http://${shownHost}:${port}`);
     installExternalAliasResolver();
-    // standalone 的 server.js 会切换工作目录到自身所在目录并监听 PORT/HOSTNAME
     require(path.join(APP_DIR, 'server.js'));
 }
 
@@ -263,7 +201,6 @@ module.exports = {
     parseArgs,
     defaultDataDir,
     sqliteUrl,
-    ensureSecret,
     listMigrationNames,
     hasPendingMigrations,
 };
@@ -272,7 +209,7 @@ if (require.main === module) {
     try {
         start(parseArgs(process.argv.slice(2)));
     } catch (error) {
-        console.error(`[wrong-notebook] 启动失败：${error.message}`);
+        console.error(`[mathlib] 启动失败：${error.message}`);
         process.exit(1);
     }
 }

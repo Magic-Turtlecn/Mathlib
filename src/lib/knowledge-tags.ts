@@ -5,7 +5,7 @@
  * 此文件仅保留通用工具函数。
  */
 
-import type { GradeLevel } from "@/lib/ai/types";
+import type { GradeLevel } from "@/lib/question-schema";
 import { DEFAULT_TIME_ZONE, getCalendarDate } from "@/lib/date-time";
 
 /**

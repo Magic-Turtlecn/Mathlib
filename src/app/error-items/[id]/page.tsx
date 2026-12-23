@@ -9,8 +9,6 @@ import { MarkdownFieldCard } from "@/components/error-detail/markdown-field-card
 import { NotesCard } from "@/components/error-detail/notes-card";
 import { QuestionCard } from "@/components/error-detail/question-card";
 import { ToggleImage } from "@/components/error-detail/toggle-image";
-import { FixLatexButton } from "@/components/fix-latex-button";
-import { RegenerateAnswerButton } from "@/components/regenerate-answer-button";
 import { ShortIdBadge } from "@/components/short-id-badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -141,7 +139,6 @@ export default function ErrorDetailPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                        <FixLatexButton errorItemId={item.id} fields={item} onDone={updateItem} />
                         <Button variant="ghost" size="sm" onClick={deleteItem} className="text-red-600 hover:text-red-700 hover:bg-red-50">
                             <Trash2 className="mr-2 h-4 w-4" />
                             {t.detail.delete || "Delete"}
@@ -162,7 +159,6 @@ export default function ErrorDetailPage() {
                         cardClassName="border-primary/20"
                         titleClassName="text-primary"
                         contentClassName="font-semibold"
-                        headerActions={<RegenerateAnswerButton errorItemId={item.id} onDone={(updated) => updateItem({ answerText: updated.answerText ?? "", analysis: updated.analysis ?? "" })} />}
                     >
                         {item.referenceImageUrl && (
                             <div className="pt-3">

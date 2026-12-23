@@ -237,7 +237,6 @@ describe('题目高保真预览与编辑弹窗 (QuestionPackagePreviewDialog)', 
             root.render(
                 <LanguageProvider>
                     <TextInputZone
-                        onSubmit={vi.fn()}
                         onImportSingleFromPreview={onImportSingleFromPreview}
                         isAnalyzing={false}
                     />

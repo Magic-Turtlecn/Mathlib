@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 import { Shapes } from "lucide-react";
-import { FigureEditorDialog } from "@/components/figure-editor/figure-editor-dialog";
+import { FigureEditorDialog } from "@/components/geogebra-editor/figure-editor-dialog";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
-import { RegenerateFigureButton } from "@/components/regenerate-figure-button";
 import { RemoveQuestionFigureButton, RemoveQuestionImageButton, ReplaceQuestionImageButton } from "@/components/replace-question-image-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -85,13 +84,10 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                                 onDone={(originalImageUrl) => { onUpdate({ originalImageUrl }); setShowImage(true); }}
                             />
                             {item.originalImageUrl && (
-                                <>
-                                    <RemoveQuestionImageButton
-                                        errorItemId={item.id}
-                                        onDone={() => { onUpdate({ originalImageUrl: "" }); setShowImage(false); }}
-                                    />
-                                    <RegenerateFigureButton errorItemId={item.id} onDone={onUpdate} />
-                                </>
+                                <RemoveQuestionImageButton
+                                    errorItemId={item.id}
+                                    onDone={() => { onUpdate({ originalImageUrl: "" }); setShowImage(false); }}
+                                />
                             )}
                             <Button
                                 type="button"
@@ -107,7 +103,7 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                             </Button>
                             {item.figureSvg && (
                                 <RemoveQuestionFigureButton
-                                    onRemove={() => saveFields({ figureSvg: null, hasFigure: false })}
+                                    onRemove={() => saveFields({ figureSvg: null, figureGgb: null, hasFigure: false })}
                                 />
                             )}
                         </>}
@@ -118,9 +114,11 @@ export function QuestionCard({ item, educationStage, saveFields, onUpdate, reloa
                     <FigureEditorDialog
                         open={figureEditorOpen}
                         onOpenChange={setFigureEditorOpen}
+                        initialGgb={item.figureGgb}
                         initialSvg={item.figureSvg}
-                        onSave={async ({ figureSvg }) => {
-                            await saveFields({ figureSvg, hasFigure: Boolean(figureSvg) });
+                        initialCommands={item.geogebraCommands}
+                        onSave={async ({ figureSvg, figureGgb }) => {
+                            await saveFields({ figureSvg, figureGgb, hasFigure: Boolean(figureSvg) });
                             toast.success(t.figure?.editDone || "配图已保存");
                         }}
                     />

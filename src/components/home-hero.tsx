@@ -2,7 +2,6 @@
 
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { BookOpen, FileText, Target } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -33,11 +32,9 @@ function StatTile({ href, icon: Icon, label, value }: StatTileProps) {
     );
 }
 
-/** 首页顶部欢迎区：问候语 + 题目总数与题库入口 */
+/** 首页顶部欢迎区：问候语 + 题目总数与试卷入口 */
 export function HomeHero({ itemCount, targetNotebook }: HomeHeroProps) {
-    const { t, language } = useLanguage();
-    const { data: session } = useSession();
-    // 问候语依赖本地时间，服务端渲染时返回 null，避免两端渲染不一致
+    const { t } = useLanguage();
     const hour = useSyncExternalStore(subscribeNothing, () => new Date().getHours(), () => null);
 
     const greeting = hour === null
@@ -45,8 +42,6 @@ export function HomeHero({ itemCount, targetNotebook }: HomeHeroProps) {
         : hour < 12 ? t.home.greetingMorning
             : hour < 18 ? t.home.greetingAfternoon
                 : t.home.greetingEvening;
-    const isSingleUser = process.env.NEXT_PUBLIC_SINGLE_USER !== "false";
-    const name = isSingleUser ? "" : (session?.user?.name || session?.user?.email || "");
 
     return (
         <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-500 to-violet-500 p-5 text-white shadow-lg shadow-indigo-500/20 md:p-7">
@@ -55,11 +50,9 @@ export function HomeHero({ itemCount, targetNotebook }: HomeHeroProps) {
 
             <div className="relative flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
                 <div className="space-y-1.5">
-                    <h1 className="text-xl font-bold tracking-tight md:text-2xl">
-                        {greeting}{name && `${language === "zh" ? "，" : ", "}${name}`}
-                    </h1>
+                    <h1 className="text-xl font-bold tracking-tight md:text-2xl">{greeting}</h1>
                     <p className="max-w-md text-sm text-white/80">
-                        {t.home?.heroSubtitle || "录入数学题目，智能解析与知识点归类"}
+                        {t.home?.heroSubtitle || "粘贴外部大模型生成的 JSON 题包或直接手动录题，在本地管理数学题库。"}
                     </p>
                     {targetNotebook && (
                         <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium">

@@ -7,8 +7,8 @@
 import { sanitizeFigureSvg } from './figure-svg';
 import { parseFigureSpec, serializeFigureSpecToSvg } from './figure-spec';
 import type { FigureSpec } from './figure-spec';
-import { sanitizeOptions, parseQuestionType } from './ai/schema';
-import type { QuestionOption } from './ai/schema';
+import { sanitizeOptions, parseQuestionType } from './question-schema';
+import type { QuestionOption } from './question-schema';
 
 export interface ParsedQuestionPackage {
     questionText: string;
@@ -23,6 +23,8 @@ export interface ParsedQuestionPackage {
     hasFigure?: boolean;
     figureSpec?: FigureSpec | null;
     figureSvg?: string | null;
+    figureGgb?: string | null;
+    geogebraCommands?: string | null;
     options?: QuestionOption[] | null;
 }
 
@@ -111,6 +113,7 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         raw.figureData ||
         raw.diagram ||
         raw.figureSvg ||
+        raw.geogebraCommands ||
         raw.options
     );
 
@@ -164,6 +167,18 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         if (!isNaN(parsed) && parsed >= 1 && parsed <= 5) difficultyStars = parsed;
     }
 
+    // 可选：外部大模型提供的 GeoGebra 作图命令底稿（兼容数组或换行字符串）
+    let geogebraCommands: string | null = null;
+    if (Array.isArray(raw.geogebraCommands)) {
+        const list = raw.geogebraCommands
+            .filter((item): item is string => typeof item === "string")
+            .map((c) => c.trim())
+            .filter(Boolean);
+        if (list.length > 0) geogebraCommands = JSON.stringify(list);
+    } else if (typeof raw.geogebraCommands === "string" && raw.geogebraCommands.trim()) {
+        geogebraCommands = raw.geogebraCommands.trim();
+    }
+
     return {
         questionText,
         answerText,
@@ -177,6 +192,7 @@ export function parseSinglePackage(obj: unknown): ParsedQuestionPackage | null {
         hasFigure,
         ...(figureSpec ? { figureSpec } : {}),
         figureSvg,
+        ...(geogebraCommands ? { geogebraCommands } : {}),
         options,
     };
 }

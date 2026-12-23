@@ -2,16 +2,11 @@
 
 import { useState, Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
-import { Camera, PenLine, Sparkles } from "lucide-react";
-import { BatchImportPanel } from "@/components/batch-import-panel";
+import { PenLine, Sparkles } from "lucide-react";
 import { CorrectionEditor } from "@/components/correction-editor";
 import { DirectTextEditor } from "@/components/direct-text-editor";
 import { HomeHero } from "@/components/home-hero";
-import { ImageCropper } from "@/components/image-cropper";
-import { ImportCustomTags } from "@/components/import-custom-tags";
-import { ImportResultBanner } from "@/components/import-result-banner";
 import { TextInputZone } from "@/components/text-input-zone";
-import { UploadZone } from "@/components/upload-zone";
 import { PageLoading } from "@/components/ui/page-loading";
 import { ProgressFeedback } from "@/components/ui/progress-feedback";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -24,14 +19,10 @@ import { useQuestionImport } from "@/lib/use-question-import";
 import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 import type { Notebook } from "@/types/api";
 
-/** 直接录入（不经 AI）提交的内容 */
 interface DirectEntry {
     questionText: string;
     answerText: string;
     analysis: string;
-    wrongAnswerText: string;
-    mistakeAnalysis: string;
-    mistakeStatus: string;
     knowledgePoints: string[];
     subjectId: string;
     gradeSemester?: string;
@@ -44,147 +35,95 @@ function HomeContent() {
     const searchParams = useSearchParams();
     const initialNotebookId = searchParams.get("notebook");
     const [notebooks, setNotebooks] = useState<Notebook[]>([]);
-    const [autoSelectedNotebookId, setAutoSelectedNotebookId] = useState<string | null>(null);
-    // Input mode: "image" for photo upload, "text" for AI solve, "direct" for manual entry
-    const [inputMode, setInputMode] = useState<"image" | "text" | "direct">("text");
+    const [inputMode, setInputMode] = useState<"text" | "direct">("text");
 
-    const targetNotebookId = initialNotebookId || autoSelectedNotebookId;
-    const targetNotebook = targetNotebookId ? notebooks.find(n => n.id === targetNotebookId) : undefined;
+    const targetNotebookId = initialNotebookId;
+    const targetNotebook = targetNotebookId ? notebooks.find((n) => n.id === targetNotebookId) : undefined;
 
-    const flow = useQuestionImport({
-        logPrefix: '[Home]',
-        analyzeSubjectId: targetNotebookId,
-        importSubjectId: initialNotebookId,
-        textNotebook: targetNotebook && { id: targetNotebook.id, name: targetNotebook.name },
-        onParsed: (data) => {
-            const matched = data.subject && notebooks.find(n => n.name.includes(data.subject!) || data.subject!.includes(n.name));
-            if (matched) setAutoSelectedNotebookId(matched.id);
-        },
-    });
+    const flow = useQuestionImport({ logPrefix: "[Home]" });
 
     useEffect(() => {
-        // Fetch notebooks for total count and subject resolution
         apiClient.get<Notebook[]>("/api/notebooks")
-            .then(data => setNotebooks(data))
-            .catch(err => frontendLogger.error('[Home]', 'Failed to fetch notebooks', { error: err }));
+            .then((data) => setNotebooks(data))
+            .catch((err) => frontendLogger.error("[Home]", "Failed to fetch notebooks", { error: err }));
     }, []);
 
+    const refreshNotebooks = () => {
+        apiClient.get<Notebook[]>("/api/notebooks").then((data) => setNotebooks(data)).catch(() => {});
+    };
+
     const handleDirectSave = async (data: DirectEntry): Promise<void> => {
-        flow.setAnalysisStep('saving');
+        flow.setAnalysisStep("saving");
         await flow.saveQuestion({
             ...data,
             subjectName: targetNotebook?.name || "数学",
-            wrongAnswerText: data.wrongAnswerText || null,
-            mistakeAnalysis: data.mistakeAnalysis || null,
-            mistakeStatus: data.mistakeStatus || "unknown",
             originalImageUrl: "",
         });
-        flow.setAnalysisStep('idle');
+        flow.setAnalysisStep("idle");
     };
 
+    const toPayload = (pkg: ParsedQuestionPackage) => ({
+        questionText: pkg.questionText,
+        questionType: pkg.questionType || "solution",
+        answerText: pkg.answerText,
+        analysis: pkg.analysis,
+        knowledgePoints: pkg.knowledgePoints,
+        gradeSemester: pkg.gradeSemester,
+        paperLevel: pkg.paperLevel,
+        difficultyStars: pkg.difficultyStars,
+        subjectId: targetNotebookId || undefined,
+        subjectName: pkg.subject || targetNotebook?.name,
+        originalImageUrl: "",
+        hasFigure: pkg.hasFigure,
+        figureSvg: pkg.figureSvg,
+        figureGgb: pkg.figureGgb ?? null,
+        geogebraCommands: pkg.geogebraCommands ?? undefined,
+        options: pkg.options,
+    });
+
     const handleDirectImportPackage = async (pkg: ParsedQuestionPackage): Promise<void> => {
-        flow.setAnalysisStep('saving');
-        await flow.saveQuestion({
-            questionText: pkg.questionText,
-            questionType: pkg.questionType || "solution",
-            answerText: pkg.answerText,
-            analysis: pkg.analysis,
-            wrongAnswerText: null,
-            mistakeAnalysis: null,
-            mistakeStatus: "unknown",
-            knowledgePoints: pkg.knowledgePoints,
-            gradeSemester: pkg.gradeSemester,
-            paperLevel: pkg.paperLevel,
-            difficultyStars: pkg.difficultyStars,
-            subjectId: targetNotebookId || undefined,
-            subjectName: pkg.subject || targetNotebook?.name,
-            originalImageUrl: "",
-            hasFigure: pkg.hasFigure,
-            figureSvg: pkg.figureSvg,
-            options: pkg.options,
-        });
-        flow.setAnalysisStep('idle');
+        flow.setAnalysisStep("saving");
+        await flow.saveQuestion(toPayload(pkg));
+        flow.setAnalysisStep("idle");
     };
 
     const handleDirectImportPackages = async (pkgs: ParsedQuestionPackage[]): Promise<void> => {
-        flow.setAnalysisStep('saving');
+        flow.setAnalysisStep("saving");
         let successCount = 0;
         for (const pkg of pkgs) {
             try {
-                const res = await apiClient.post<{ id: string }>("/api/error-items", {
-                    questionText: pkg.questionText,
-                    questionType: pkg.questionType || "solution",
-                    answerText: pkg.answerText,
-                    analysis: pkg.analysis,
-                    wrongAnswerText: null,
-                    mistakeAnalysis: null,
-                    mistakeStatus: "unknown",
-                    knowledgePoints: pkg.knowledgePoints,
-                    gradeSemester: pkg.gradeSemester,
-                    paperLevel: pkg.paperLevel,
-                    difficultyStars: pkg.difficultyStars,
-                    subjectId: targetNotebookId || undefined,
-                    subjectName: pkg.subject || targetNotebook?.name,
-                    originalImageUrl: "",
-                    hasFigure: pkg.hasFigure,
-                    figureSvg: pkg.figureSvg,
-                    options: pkg.options,
-                });
-                if (res?.id) {
-                    successCount++;
-                }
+                const res = await apiClient.post<{ id: string }>("/api/error-items", toPayload(pkg));
+                if (res?.id) successCount++;
             } catch (err) {
-                frontendLogger.error('[Home]', 'Failed to import package item', { error: err });
+                frontendLogger.error("[Home]", "Failed to import package item", { error: err });
             }
         }
-        flow.setAnalysisStep('idle');
+        flow.setAnalysisStep("idle");
         if (successCount > 0) {
             toast.success(`成功一键录入 ${successCount} 道题目！已自动匹配知识树与年级。`);
-            apiClient.get<Notebook[]>("/api/notebooks")
-                .then(data => setNotebooks(data))
-                .catch(() => {});
+            refreshNotebooks();
         } else {
             toast.error("题目批量录入失败，请重试");
         }
     };
 
     const handleImportSingleFromPreview = async (pkg: ParsedQuestionPackage): Promise<boolean> => {
-        flow.setAnalysisStep('saving');
+        flow.setAnalysisStep("saving");
         try {
-            const res = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
-                questionText: pkg.questionText,
-                questionType: pkg.questionType || "solution",
-                answerText: pkg.answerText,
-                analysis: pkg.analysis,
-                wrongAnswerText: null,
-                mistakeAnalysis: null,
-                mistakeStatus: "unknown",
-                knowledgePoints: pkg.knowledgePoints,
-                gradeSemester: pkg.gradeSemester,
-                paperLevel: pkg.paperLevel,
-                difficultyStars: pkg.difficultyStars,
-                subjectId: targetNotebookId || undefined,
-                subjectName: pkg.subject || targetNotebook?.name,
-                originalImageUrl: "",
-                hasFigure: pkg.hasFigure,
-                figureSvg: pkg.figureSvg,
-                options: pkg.options,
-            });
+            const res = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", toPayload(pkg));
             if (res?.id) {
                 toast.success(res.duplicate ? t.importFlow.duplicate : (t.common.messages.saveSuccess || "已成功录入题库！"));
-                apiClient.get<Notebook[]>("/api/notebooks")
-                    .then(data => setNotebooks(data))
-                    .catch(() => {});
+                refreshNotebooks();
                 return true;
             }
             toast.error("录入题库失败，请重试");
             return false;
         } catch (err) {
-            frontendLogger.error('[Home]', 'Failed to import single package from preview', { error: err });
+            frontendLogger.error("[Home]", "Failed to import single package from preview", { error: err });
             toast.error("录入题库失败，请重试");
             return false;
         } finally {
-            flow.setAnalysisStep('idle');
+            flow.setAnalysisStep("idle");
         }
     };
 
@@ -194,9 +133,6 @@ function HomeContent() {
             questionType: pkg.questionType || "solution",
             answerText: pkg.answerText,
             analysis: pkg.analysis,
-            wrongAnswerText: "",
-            mistakeAnalysis: "",
-            mistakeStatus: "unknown",
             knowledgePoints: pkg.knowledgePoints,
             gradeSemester: pkg.gradeSemester,
             paperLevel: pkg.paperLevel,
@@ -207,15 +143,16 @@ function HomeContent() {
             hasFigure: pkg.hasFigure,
             figureSpec: pkg.figureSpec ?? null,
             figureSvg: pkg.figureSvg,
+            figureGgb: pkg.figureGgb ?? null,
+            geogebraCommands: pkg.geogebraCommands ?? undefined,
             options: pkg.options ?? undefined,
         });
     };
 
     const totalItems = notebooks.reduce((sum, n) => sum + (n._count?.errorItems || 0), 0);
     const inputModes = [
-        { value: "image" as const, icon: Camera, label: t.app?.uploadImage || "Take Photo" },
-        { value: "text" as const, icon: Sparkles, label: t.app?.manualInput || "Manual Input" },
-        { value: "direct" as const, icon: PenLine, label: t.app?.directInput || "Manual Entry" },
+        { value: "text" as const, icon: Sparkles, label: t.app?.manualInput || "题包导入" },
+        { value: "direct" as const, icon: PenLine, label: t.app?.directInput || "直接录入" },
     ];
 
     return (
@@ -233,30 +170,8 @@ function HomeContent() {
                         <div className="space-y-4">
                             <SegmentedControl options={inputModes} value={inputMode} onChange={setInputMode} />
 
-                            {flow.lastImported && (
-                                <ImportResultBanner imported={flow.lastImported} onDismiss={flow.dismissImported} />
-                            )}
-
-                            {flow.batchBlobs ? (
-                                <BatchImportPanel
-                                    blobs={flow.batchBlobs}
-                                    subjectId={initialNotebookId}
-                                    timeout={flow.aiTimeout}
-                                    customTags={flow.customTags}
-                                    onClose={flow.closeBatch}
-                                />
-                            ) : inputMode === "image" ? (
-                                <div className="space-y-4">
-                                    <UploadZone onImageSelect={flow.selectImage} isAnalyzing={flow.isBusy} />
-                                    <ImportCustomTags
-                                        value={flow.customTags}
-                                        onChange={flow.setCustomTags}
-                                        notebookName={targetNotebook?.name}
-                                    />
-                                </div>
-                            ) : inputMode === "text" ? (
+                            {inputMode === "text" ? (
                                 <TextInputZone
-                                    onSubmit={flow.submitText}
                                     onDirectImportPackage={handleDirectImportPackage}
                                     onDirectImportPackages={handleDirectImportPackages}
                                     onImportSingleFromPreview={handleImportSingleFromPreview}
@@ -271,21 +186,11 @@ function HomeContent() {
                                     onSubmit={handleDirectSave}
                                     defaultNotebookId={targetNotebookId || undefined}
                                     defaultNotebookName={targetNotebook?.name}
-                                    isSaving={flow.analysisStep === 'saving'}
+                                    isSaving={flow.analysisStep === "saving"}
                                 />
                             )}
                         </div>
                     </>
-                )}
-
-                {flow.croppingImage && (
-                    <ImageCropper
-                        imageSrc={flow.croppingImage}
-                        open={flow.isCropperOpen}
-                        onClose={flow.closeCropper}
-                        onCropComplete={flow.cropComplete}
-                        onMultiCropComplete={flow.startBatch}
-                    />
                 )}
 
                 {flow.step === "review" && flow.parsedData && (
@@ -293,9 +198,7 @@ function HomeContent() {
                         initialData={flow.parsedData}
                         onSave={flow.saveReviewed}
                         onCancel={flow.cancelReview}
-                        imagePreview={flow.currentImage}
                         initialSubjectId={targetNotebookId || undefined}
-                        aiTimeout={flow.aiTimeout}
                     />
                 )}
             </div>

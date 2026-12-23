@@ -19,9 +19,6 @@ interface DirectTextEditorProps {
         questionText: string;
         answerText: string;
         analysis: string;
-        wrongAnswerText: string;
-        mistakeAnalysis: string;
-        mistakeStatus: string;
         knowledgePoints: string[];
         subjectId: string;
         gradeSemester?: string;
@@ -45,14 +42,10 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
 
     const handleSubmit = async () => {
         if (!questionText.trim()) return;
-
         await onSubmit({
             questionText: questionText.trim(),
             answerText: answerText.trim(),
             analysis: analysis.trim(),
-            wrongAnswerText: "",
-            mistakeAnalysis: "",
-            mistakeStatus: "unknown",
             knowledgePoints,
             subjectId: defaultNotebookId || "",
             gradeSemester: gradeSemester || undefined,
@@ -81,27 +74,27 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
     const fields = [
         {
             key: "question",
-            label: t.editor?.question || "Question Text",
+            label: t.editor?.question || "题目",
             value: questionText,
             setter: setQuestionText,
-            placeholder: t.directEntry?.questionPlaceholder || "Input question content...",
+            placeholder: t.directEntry?.questionPlaceholder || "输入题目内容（支持 Markdown 和 LaTeX）...",
             minHeight: "min-h-[180px]",
             required: true,
         },
         {
             key: "answer",
-            label: t.editor?.answer || "Answer",
+            label: t.editor?.answer || "答案",
             value: answerText,
             setter: setAnswerText,
-            placeholder: t.directEntry?.answerPlaceholder || "Input answer...",
+            placeholder: t.directEntry?.answerPlaceholder || "输入参考答案...",
             minHeight: "min-h-[120px]",
         },
         {
             key: "analysis",
-            label: t.editor?.analysis || "Analysis / Explanation",
+            label: t.editor?.analysis || "解析",
             value: analysis,
             setter: setAnalysis,
-            placeholder: t.directEntry?.analysisPlaceholder || "Input analysis...",
+            placeholder: t.directEntry?.analysisPlaceholder || "输入解题过程与解析...",
             minHeight: "min-h-[150px]",
         },
     ];
@@ -109,13 +102,10 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
     return (
         <Card className="rounded-2xl">
             <CardContent className="p-6 space-y-5">
-                {/* Header */}
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-muted-foreground">
                         <PenLine className="h-5 w-5" />
-                        <span className="text-sm font-medium">
-                            {t.directEntry?.title || "Direct Entry"}
-                        </span>
+                        <span className="text-sm font-medium">{t.directEntry?.title || "手动直接录题"}</span>
                     </div>
                     <Button
                         variant="ghost"
@@ -125,41 +115,34 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                         className="text-muted-foreground hover:text-destructive"
                     >
                         <RotateCcw className="h-4 w-4 mr-1" />
-                        {t.directEntry?.reset || "Reset"}
+                        {t.directEntry?.reset || "清空"}
                     </Button>
                 </div>
 
-                {/* Grade & Paper Level Selection */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
-                        <Label>{t.editor?.gradeSemester || "Grade/Semester"}</Label>
+                        <Label>{t.editor?.gradeSemester || "年级学期"}</Label>
                         <input
                             type="text"
                             value={gradeSemester}
                             onChange={(e) => setGradeSemester(e.target.value)}
-                            placeholder={t.directEntry?.gradeSemesterPlaceholder || "e.g. 七年级上"}
+                            placeholder={t.directEntry?.gradeSemesterPlaceholder || "例如：七年级上"}
                             className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                         />
                     </div>
                     <div className="space-y-2">
-                        <Label>{t.editor?.paperLevel || "Paper Level"}</Label>
-                        <Select
-                            value={paperLevel}
-                            onValueChange={setPaperLevel}
-                        >
-                            <SelectTrigger>
-                                <SelectValue />
-                            </SelectTrigger>
+                        <Label>{t.editor?.paperLevel || "卷别"}</Label>
+                        <Select value={paperLevel} onValueChange={setPaperLevel}>
+                            <SelectTrigger><SelectValue /></SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="a">{t.editor?.paperLevels?.a || "Paper A"}</SelectItem>
-                                <SelectItem value="b">{t.editor?.paperLevels?.b || "Paper B"}</SelectItem>
-                                <SelectItem value="other">{t.editor?.paperLevels?.other || "Other"}</SelectItem>
+                                <SelectItem value="a">{t.editor?.paperLevels?.a || "A 卷"}</SelectItem>
+                                <SelectItem value="b">{t.editor?.paperLevels?.b || "B 卷"}</SelectItem>
+                                <SelectItem value="other">{t.editor?.paperLevels?.other || "其他"}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
                 </div>
 
-                {/* Question / Answer / Analysis Fields */}
                 {fields.map((field) => (
                     <div key={field.key} className="space-y-2">
                         <div className="flex items-center justify-between">
@@ -171,21 +154,13 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                                 variant="ghost"
                                 size="sm"
                                 type="button"
-                                onClick={() =>
-                                    setPreviewField(previewField === field.key ? null : field.key)
-                                }
+                                onClick={() => setPreviewField(previewField === field.key ? null : field.key)}
                                 className="h-7 px-2 text-xs text-muted-foreground"
                             >
                                 {previewField === field.key ? (
-                                    <>
-                                        <Edit3 className="h-3.5 w-3.5 mr-1" />
-                                        {t.directEntry?.edit || "Edit"}
-                                    </>
+                                    <><Edit3 className="h-3.5 w-3.5 mr-1" />{t.directEntry?.edit || "编辑"}</>
                                 ) : (
-                                    <>
-                                        <Eye className="h-3.5 w-3.5 mr-1" />
-                                        {t.directEntry?.preview || "Preview"}
-                                    </>
+                                    <><Eye className="h-3.5 w-3.5 mr-1" />{t.directEntry?.preview || "预览"}</>
                                 )}
                             </Button>
                         </div>
@@ -195,9 +170,7 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                                 {field.value ? (
                                     <MarkdownRenderer content={field.value} />
                                 ) : (
-                                    <span className="text-sm text-muted-foreground italic">
-                                        {t.directEntry?.noContent || "No content"}
-                                    </span>
+                                    <span className="text-sm text-muted-foreground italic">{t.directEntry?.noContent || "暂无内容"}</span>
                                 )}
                             </div>
                         ) : (
@@ -224,23 +197,19 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                     </div>
                 ))}
 
-                {/* Knowledge Tags */}
                 <div className="space-y-2">
-                    <Label>{t.editor?.tags || "Knowledge Points (Press Enter to add)"}</Label>
+                    <Label>{t.editor?.tags || "知识点标签"}</Label>
                     <TagInput
                         value={knowledgePoints}
                         onChange={setKnowledgePoints}
-                        placeholder={t.editor?.tagsPlaceholder || "Enter knowledge tags, select from suggestions..."}
+                        placeholder={t.editor?.tagsPlaceholder || "输入知识点，按回车添加..."}
                         enterHint={t.editor?.createTagHint}
                         addButtonLabel={t.importFlow?.addCustomTag || "添加"}
                         subject={inferSubjectFromName(defaultNotebookName || null) || "math"}
                     />
-                    <p className="text-xs text-muted-foreground">
-                        {t.editor?.tagsHint || "💡 Tag suggestions will appear as you type"}
-                    </p>
+                    <p className="text-xs text-muted-foreground">{t.editor?.tagsHint || "输入关键词即可联想匹配标准知识点"}</p>
                 </div>
 
-                {/* Submit Button */}
                 <div className="flex flex-col items-center gap-2 pt-2">
                     <Button
                         onClick={handleSubmit}
@@ -249,20 +218,12 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
                         size="lg"
                     >
                         {isSaving ? (
-                            <>
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                {t.directEntry?.saving || "Saving..."}
-                            </>
+                            <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t.directEntry?.saving || "正在保存..."}</>
                         ) : (
-                            <>
-                                <Save className="mr-2 h-4 w-4" />
-                                {t.directEntry?.save || "Save"}
-                            </>
+                            <><Save className="mr-2 h-4 w-4" />{t.directEntry?.save || "保存到题库"}</>
                         )}
                     </Button>
-                    <p className="text-xs text-muted-foreground text-center">
-                        {t.directEntry?.hint || "Ctrl+Enter to save quickly"}
-                    </p>
+                    <p className="text-xs text-muted-foreground text-center">{t.directEntry?.hint || "按 Ctrl+Enter 快速保存"}</p>
                 </div>
             </CardContent>
         </Card>

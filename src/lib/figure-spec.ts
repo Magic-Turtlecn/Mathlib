@@ -4,6 +4,7 @@
  */
 
 import { sanitizeFigureSvg } from './figure-svg';
+import { buildSvgMathLabelPrimitives } from './svg-math-label';
 
 export const DEFAULT_FIGURE_WIDTH = 320;
 export const DEFAULT_FIGURE_HEIGHT = 240;
@@ -1232,6 +1233,24 @@ export function normalizeFigureSpecBounds(
     for (const lbl of spec.labels) {
         const text = lbl.text.trim();
         if (!text) continue;
+        const mathPrim = buildSvgMathLabelPrimitives(lbl);
+        if (mathPrim) {
+            expand(
+                mathPrim.bounds.x,
+                mathPrim.bounds.y,
+                mathPrim.bounds.x + mathPrim.bounds.width,
+                mathPrim.bounds.y + mathPrim.bounds.height
+            );
+            if (
+                mathPrim.bounds.x < 0 ||
+                mathPrim.bounds.x + mathPrim.bounds.width > width ||
+                mathPrim.bounds.y < 0 ||
+                mathPrim.bounds.y + mathPrim.bounds.height > height
+            ) {
+                hasOutOfBounds = true;
+            }
+            continue;
+        }
         const fontSize = lbl.fontSize && lbl.fontSize > 0 ? lbl.fontSize : 14;
         const estWidth = Math.max(14, text.length * fontSize * 0.65);
         const anchor = lbl.anchor || 'middle';
@@ -1624,13 +1643,36 @@ export function serializeFigureSpecToSvg(spec: FigureSpec | null | undefined): s
         }
     }
 
-    // 5. 自由文本标注
+    // 5. 自由文本标注（含根号表达式自动生成标准顶部横线与根号路径）
     for (const lbl of normalized.labels) {
         const text = lbl.text.trim();
         if (!text) continue;
         const fontSize = lbl.fontSize && lbl.fontSize > 0 ? roundCoord(lbl.fontSize) : 14;
         const anchor = lbl.anchor || 'middle';
         const groupAttr = lbl.groupId ? ` data-curve-group="${escapeXml(lbl.groupId)}"` : '';
+        const mathPrim = buildSvgMathLabelPrimitives({
+            text,
+            x: roundCoord(lbl.x),
+            y: roundCoord(lbl.y),
+            fontSize,
+            anchor,
+        });
+        if (mathPrim) {
+            const inner = [
+                ...mathPrim.paths.map(
+                    (p) =>
+                        `<path d="${p.d}" fill="none" stroke="#000000" stroke-width="${p.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`
+                ),
+                ...mathPrim.texts.map(
+                    (t) =>
+                        `<text x="${t.x}" y="${t.y}" font-family="sans-serif" font-size="${t.fontSize}" text-anchor="start" fill="#000000">${escapeXml(t.text)}</text>`
+                ),
+            ].join('');
+            elements.push(
+                `<g data-label-text="${escapeXml(text)}" data-label-x="${roundCoord(lbl.x)}" data-label-y="${roundCoord(lbl.y)}" data-label-size="${fontSize}" data-label-anchor="${anchor}"${groupAttr}>${inner}</g>`
+            );
+            continue;
+        }
         elements.push(
             `<text x="${roundCoord(lbl.x)}" y="${roundCoord(lbl.y)}" font-family="sans-serif" font-size="${fontSize}" text-anchor="${anchor}" fill="#000000"${groupAttr}>${escapeXml(text)}</text>`
         );
@@ -1827,9 +1869,32 @@ export function parseSvgToFigureSpec(svg: string | null | undefined): FigureSpec
         }
     }
 
+    // 提取并剥离根号复合标注组 <g data-label-text="...">...</g>，防止内部 <path>/<text> 被拆散
+    const mathLabelGroupRegex = /<g\b([^>]*\bdata-label-text\s*=[^>]*)>[\s\S]*?<\/g>/gi;
+    for (const m of svg.matchAll(mathLabelGroupRegex)) {
+        const attrs = m[1];
+        const rawLabelText = getAttr(attrs, 'data-label-text');
+        const rawX = toFiniteNumber(getAttr(attrs, 'data-label-x'));
+        const rawY = toFiniteNumber(getAttr(attrs, 'data-label-y'));
+        if (!rawLabelText || rawX === undefined || rawY === undefined) continue;
+        const fontSize = toFiniteNumber(getAttr(attrs, 'data-label-size'));
+        const anchorAttr = getAttr(attrs, 'data-label-anchor');
+        const anchor = anchorAttr === 'start' || anchorAttr === 'end' || anchorAttr === 'middle' ? anchorAttr : undefined;
+        const labelGroup = getAttr(attrs, 'data-curve-group');
+        labels.push({
+            text: unescapeXml(rawLabelText),
+            x: normX(rawX),
+            y: normY(rawY),
+            ...(fontSize && fontSize > 0 ? { fontSize: roundCoord(fontSize) } : {}),
+            ...(anchor ? { anchor } : {}),
+            ...(labelGroup ? { groupId: unescapeXml(labelGroup) } : {}),
+        });
+    }
+
     const bodySvg = svg
         .replace(/<defs\b[\s\S]*?<\/defs>/gi, '')
-        .replace(/<g\b[^>]*\bid\s*=\s*["']fig-axes["'][^>]*>[\s\S]*?<\/g>/gi, '');
+        .replace(/<g\b[^>]*\bid\s*=\s*["']fig-axes["'][^>]*>[\s\S]*?<\/g>/gi, '')
+        .replace(mathLabelGroupRegex, '');
 
     // 1. <line>
     for (const m of bodySvg.matchAll(/<line\b([^>]*)\/?\s*>/gi)) {

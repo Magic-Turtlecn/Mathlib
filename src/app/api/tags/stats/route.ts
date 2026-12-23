@@ -1,27 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/current-user";
-import { unauthorized } from "@/lib/api-errors";
+import { getLocalUser } from "@/lib/local-user";
 import { createLogger } from "@/lib/logger";
 import { normalizeQuestionType } from "@/lib/question-type";
 
-const logger = createLogger('api:tags:stats');
+const logger = createLogger("api:tags:stats");
 
 export const dynamic = "force-dynamic";
 
-
-/**
- * GET /api/tags/stats
- * 获取当前用户的标签使用频率及题型统计
- */
 export async function GET() {
     try {
-        const user = await getCurrentUser();
-        if (!user) {
-            return unauthorized("Authentication required");
-        }
-
-        // 只统计当前用户自己的题目
+        const user = await getLocalUser();
         const errorItems = await prisma.errorItem.findMany({
             where: { userId: user.id },
             select: {
@@ -32,13 +21,7 @@ export async function GET() {
             },
         });
 
-        const typeStats = {
-            choice: 0,
-            fill_in: 0,
-            solution: 0,
-            total: errorItems.length,
-        };
-
+        const typeStats = { choice: 0, fill_in: 0, solution: 0, total: errorItems.length };
         const tagStats: Record<string, { count: number; choiceCount: number; fillInCount: number; solutionCount: number }> = {};
 
         errorItems.forEach((item) => {
@@ -52,7 +35,7 @@ export async function GET() {
                     const tags = JSON.parse(item.knowledgePoints);
                     if (Array.isArray(tags)) {
                         tags.forEach((tag: string) => {
-                            if (tag && typeof tag === 'string') {
+                            if (tag && typeof tag === "string") {
                                 if (!tagStats[tag]) {
                                     tagStats[tag] = { count: 0, choiceCount: 0, fillInCount: 0, solutionCount: 0 };
                                 }
@@ -64,12 +47,11 @@ export async function GET() {
                         });
                     }
                 } catch {
-                    logger.warn({ knowledgePoints: item.knowledgePoints }, 'Failed to parse knowledgePoints for item');
+                    logger.warn({ knowledgePoints: item.knowledgePoints }, "Failed to parse knowledgePoints for item");
                 }
             }
         });
 
-        // 转换为数组并按使用次数排序
         const sortedStats = Object.entries(tagStats)
             .map(([tag, data]) => ({ tag, ...data }))
             .sort((a, b) => b.count - a.count);
@@ -81,10 +63,7 @@ export async function GET() {
             uniqueTags: sortedStats.length,
         });
     } catch (error) {
-        logger.error({ error }, 'Error getting tag stats');
-        return NextResponse.json(
-            { message: "Failed to get tag statistics" },
-            { status: 500 }
-        );
+        logger.error({ error }, "Error getting tag stats");
+        return NextResponse.json({ message: "Failed to get tag statistics" }, { status: 500 });
     }
 }

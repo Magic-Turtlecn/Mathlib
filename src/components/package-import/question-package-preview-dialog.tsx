@@ -21,17 +21,11 @@ import { MarkdownEditor } from "@/components/markdown-editor";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { QuestionFigure } from "@/components/question-figure";
 import { QuestionOptions } from "@/components/question-options";
-import { FigureSpecEditor } from "@/components/figure-editor/figure-spec-editor";
+import { FigureEditorDialog } from "@/components/geogebra-editor/figure-editor-dialog";
 import { TagInput } from "@/components/tag-input";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
-import {
-    createEmptyFigureSpec,
-    parseSvgToFigureSpec,
-    scaleFigureSpec,
-    serializeFigureSpecToSvg,
-    type FigureSpec,
-} from "@/lib/figure-spec";
+import { scaleFigureSpec } from "@/lib/figure-spec";
 import { getSvgDisplayInfo } from "@/lib/figure-svg";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import {
@@ -51,7 +45,7 @@ import {
     Code2,
 } from "lucide-react";
 import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
-import type { QuestionOption } from "@/lib/ai/schema";
+import type { QuestionOption } from "@/lib/question-schema";
 
 interface QuestionPackagePreviewDialogProps {
     isOpen: boolean;
@@ -92,28 +86,12 @@ export function QuestionPackagePreviewDialog({
     const [draft, setDraft] = useState<ParsedQuestionPackage>(() => ({ ...packageData }));
     const [isDirty, setIsDirty] = useState(false);
     const [isImporting, setIsImporting] = useState(false);
-    const [showFigureEditor, setShowFigureEditor] = useState(() =>
-        Boolean(packageData.figureSpec || packageData.figureSvg)
-    );
+    const [showFigureEditor, setShowFigureEditor] = useState(false);
     const [showRawSvgCode, setShowRawSvgCode] = useState(false);
 
     const updateDraft = (fields: Partial<ParsedQuestionPackage>) => {
         setDraft((prev) => ({ ...prev, ...fields }));
         setIsDirty(true);
-    };
-
-    const resolvedFigureSpec: FigureSpec =
-        draft.figureSpec ??
-        parseSvgToFigureSpec(draft.figureSvg) ??
-        createEmptyFigureSpec();
-
-    const handleFigureSpecChange = (nextSpec: FigureSpec) => {
-        const nextSvg = serializeFigureSpecToSvg(nextSpec);
-        updateDraft({
-            figureSpec: nextSpec,
-            figureSvg: nextSvg,
-            hasFigure: Boolean(nextSvg),
-        });
     };
 
     const handleSaveWithoutImport = () => {
@@ -194,7 +172,8 @@ export function QuestionPackagePreviewDialog({
     };
 
     return (
-        <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+        <>
+        <Dialog open={isOpen && !showFigureEditor} onOpenChange={(open) => !open && !showFigureEditor && handleClose()}>
             <DialogContent className="w-[95vw] max-w-6xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
                 {/* 顶栏标题与模式切换 */}
                 <DialogHeader className="px-6 py-4 border-b flex-shrink-0 bg-muted/20">
@@ -529,15 +508,15 @@ export function QuestionPackagePreviewDialog({
                                 </div>
                             )}
 
-                            {/* 2D 图结构可视化编辑区 */}
+                            {/* GeoGebra 配图编辑区 */}
                             <div className="space-y-3 p-3 rounded-xl border bg-muted/10">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <Label className="text-xs font-semibold flex items-center gap-1.5">
                                         <ImageIcon className="h-3.5 w-3.5" />
-                                        {t.packageImport?.figureSpec || "平面图结构编辑"}
+                                        {t.packageImport?.figureSpec || "平面图配图编辑"}
                                     </Label>
-                                    <div className="flex items-center gap-1">
-                                        {(draft.figureSvg || draft.figureSpec) && (
+                                    <div className="flex items-center gap-1.5">
+                                        {(draft.figureSvg || draft.figureGgb || draft.figureSpec) && (
                                             <Button
                                                 type="button"
                                                 variant="ghost"
@@ -546,10 +525,11 @@ export function QuestionPackagePreviewDialog({
                                                     updateDraft({
                                                         figureSpec: null,
                                                         figureSvg: null,
+                                                        figureGgb: null,
                                                         hasFigure: false,
                                                     })
                                                 }
-                                                className="h-6 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 flex items-center gap-1"
+                                                className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 flex items-center gap-1"
                                             >
                                                 <ImageOff className="h-3.5 w-3.5" />
                                                 {t.figure?.remove || "移除配图"}
@@ -557,49 +537,66 @@ export function QuestionPackagePreviewDialog({
                                         )}
                                         <Button
                                             type="button"
-                                            variant="ghost"
+                                            variant="outline"
                                             size="sm"
-                                            onClick={() => setShowFigureEditor(!showFigureEditor)}
-                                            className="h-6 text-xs text-muted-foreground"
+                                            onClick={() => setShowFigureEditor(true)}
+                                            className="h-7 text-xs gap-1"
                                         >
-                                            {showFigureEditor ? "收起图编辑器" : "展开图编辑器"}
+                                            <Edit3 className="h-3.5 w-3.5" />
+                                            {draft.figureSvg
+                                                ? (t.figure?.edit || "用 GeoGebra 编辑配图")
+                                                : (t.figure?.draw || "用 GeoGebra 绘制配图")}
                                         </Button>
                                     </div>
                                 </div>
 
-                                {showFigureEditor && (
-                                    <div className="space-y-2 pt-1">
-                                        <FigureSpecEditor
-                                            value={resolvedFigureSpec}
-                                            onChange={handleFigureSpecChange}
-                                        />
-
-                                        <div className="pt-1 border-t">
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowRawSvgCode((prev) => !prev)}
-                                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Code2 className="h-3 w-3" />
-                                                {showRawSvgCode ? "隐藏序列化 SVG 源码" : "查看/覆盖 SVG 源码（仅 3D 立体图等高级场景）"}
-                                            </button>
-                                            {showRawSvgCode && (
-                                                <Textarea
-                                                    value={draft.figureSvg || ""}
-                                                    onChange={(e) =>
-                                                        updateDraft({
-                                                            figureSpec: null,
-                                                            figureSvg: e.target.value.trim() ? e.target.value : null,
-                                                            hasFigure: Boolean(e.target.value.trim()),
-                                                        })
-                                                    }
-                                                    placeholder='<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">...</svg>'
-                                                    className="mt-1.5 font-mono text-xs min-h-[80px]"
-                                                />
-                                            )}
-                                        </div>
-                                    </div>
+                                {draft.figureSvg && (
+                                    <QuestionFigure
+                                        svg={draft.figureSvg}
+                                        onScaleSvg={(nextSvg) => {
+                                            const prevInfo = getSvgDisplayInfo(draft.figureSvg);
+                                            const nextInfo = getSvgDisplayInfo(nextSvg);
+                                            const ratio =
+                                                prevInfo && nextInfo && prevInfo.width > 0
+                                                    ? nextInfo.width / prevInfo.width
+                                                    : 1;
+                                            updateDraft({
+                                                figureSvg: nextSvg,
+                                                figureSpec:
+                                                    draft.figureSpec && Math.abs(ratio - 1) > 0.01
+                                                        ? scaleFigureSpec(draft.figureSpec, ratio)
+                                                        : draft.figureSpec,
+                                                hasFigure: Boolean(nextSvg),
+                                            });
+                                        }}
+                                    />
                                 )}
+
+                                <div className="pt-1 border-t">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowRawSvgCode((prev) => !prev)}
+                                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                    >
+                                        <Code2 className="h-3 w-3" />
+                                        {showRawSvgCode ? "隐藏序列化 SVG 源码" : "查看/覆盖 SVG 源码（仅 3D 立体图等高级场景）"}
+                                    </button>
+                                    {showRawSvgCode && (
+                                        <Textarea
+                                            value={draft.figureSvg || ""}
+                                            onChange={(e) =>
+                                                updateDraft({
+                                                    figureSpec: null,
+                                                    figureGgb: null,
+                                                    figureSvg: e.target.value.trim() ? e.target.value : null,
+                                                    hasFigure: Boolean(e.target.value.trim()),
+                                                })
+                                            }
+                                            placeholder='<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">...</svg>'
+                                            className="mt-1.5 font-mono text-xs min-h-[80px]"
+                                        />
+                                    )}
+                                </div>
                             </div>
 
                             {/* 知识点与自定义标签管理 */}
@@ -715,5 +712,25 @@ export function QuestionPackagePreviewDialog({
                 </div>
             </DialogContent>
         </Dialog>
+
+        {/* 独立置于 Radix Dialog 之外渲染，避免外层 modal 锁死 body pointer-events 导致 GeoGebra 卡死 */}
+        {showFigureEditor && (
+            <FigureEditorDialog
+                open={showFigureEditor}
+                onOpenChange={setShowFigureEditor}
+                initialGgb={draft.figureGgb}
+                initialSvg={draft.figureSvg}
+                initialCommands={draft.geogebraCommands}
+                onSave={({ figureSvg, figureGgb }) => {
+                    updateDraft({
+                        figureSpec: null,
+                        figureSvg,
+                        figureGgb,
+                        hasFigure: Boolean(figureSvg),
+                    });
+                }}
+            />
+        )}
+        </>
     );
 }

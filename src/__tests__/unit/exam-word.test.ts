@@ -59,10 +59,8 @@ const SAMPLE_PAPER: ExamPaperDetail = {
     id: 'paper_1',
     title: '八年级期中几何专题练习/测试:A',
     status: 'ready',
-    scope: 'all',
     difficulty: 'medium',
     requestedCount: 3,
-    resultsRecordedAt: null,
     createdAt: '2026-11-26T00:00:00.000Z',
     questions: [
         {
@@ -84,7 +82,6 @@ const SAMPLE_PAPER: ExamPaperDetail = {
             ]),
             error: null,
             notebookName: '八上几何',
-            attempts: [],
         },
         {
             id: 'q2',
@@ -100,7 +97,6 @@ const SAMPLE_PAPER: ExamPaperDetail = {
             options: null,
             error: null,
             notebookName: '八上实数',
-            attempts: [],
         },
         {
             id: 'q3',
@@ -116,7 +112,6 @@ const SAMPLE_PAPER: ExamPaperDetail = {
             options: null,
             error: null,
             notebookName: '一次函数',
-            attempts: [],
         },
         {
             id: 'q4',
@@ -130,7 +125,6 @@ const SAMPLE_PAPER: ExamPaperDetail = {
             analysis: null,
             error: 'timeout',
             notebookName: null,
-            attempts: [],
         },
     ],
 };

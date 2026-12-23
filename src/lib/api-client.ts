@@ -1,6 +1,3 @@
-import { toast } from "@/lib/feedback";
-import { translations } from "@/lib/translations";
-
 type RequestOptions = RequestInit & {
     params?: Record<string, string>;
     timeout?: number; // 超时时间（毫秒），默认 60000
@@ -11,21 +8,6 @@ export class ApiError extends Error {
         super(`API Error: ${status} ${statusText}`);
         this.name = 'ApiError';
     }
-}
-
-/**
- * 每日 AI 次数用完时统一提示，各个 AI 按钮无需单独处理；
- * 语言与界面一致（LanguageContext 保存在 localStorage 中）。
- */
-function notifyAiDailyLimit(data: unknown) {
-    if (typeof data !== 'object' || data === null || !('code' in data) || data.code !== 'AI_DAILY_LIMIT_EXCEEDED') return;
-    let language: keyof typeof translations = 'zh';
-    try {
-        if (localStorage.getItem('app-language') === 'en') language = 'en';
-    } catch {
-        // 无法读取时使用默认语言
-    }
-    toast.warning(translations[language].errors.AI_DAILY_LIMIT_EXCEEDED);
 }
 
 async function request<T>(url: string, options: RequestOptions = {}): Promise<T> {
@@ -63,7 +45,6 @@ async function request<T>(url: string, options: RequestOptions = {}): Promise<T>
             } catch {
                 errorData = await res.text();
             }
-            if (res.status === 429) notifyAiDailyLimit(errorData);
             throw new ApiError(res.status, res.statusText, errorData);
         }
 
@@ -83,7 +64,7 @@ async function request<T>(url: string, options: RequestOptions = {}): Promise<T>
         clearTimeout(timeoutId);
         if (error instanceof Error && error.name === 'AbortError') {
             throw new ApiError(408, 'Request Timeout', {
-                message: 'AI_TIMEOUT_ERROR'
+                message: 'REQUEST_TIMEOUT'
             });
         }
         throw error;

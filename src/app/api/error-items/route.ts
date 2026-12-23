@@ -1,68 +1,55 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
-import { authOptions } from "@/lib/auth";
+import { getLocalUser } from "@/lib/local-user";
 import { calculateGrade } from "@/lib/grade-calculator";
-import { unauthorized, internalError, validationError } from "@/lib/api-errors";
+import { internalError, validationError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
 import { resolveOrCreateKnowledgeTag } from "@/lib/tag-recognition";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
-import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { generateUniqueShortId } from "@/lib/short-id";
 import { resolveNotebookForSubject } from "@/lib/notebook-resolver";
-import { scheduleMasteryEvaluation } from "@/lib/mastery";
-import { findDuplicateQuestion, recordDuplicateQuestion, runQuestionImportTransaction } from "@/lib/question-deduplication";
-import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
-import { MAX_SVG_ANIMATION_LENGTH, sanitizeSvgAnimation } from "@/lib/svg-animation";
-import { sanitizeOptions } from "@/lib/ai/schema";
+import { findDuplicateQuestion, formatDuplicateQuestion, runQuestionImportTransaction } from "@/lib/question-deduplication";
+import { MAX_FIGURE_GGB_LENGTH, MAX_FIGURE_SVG_LENGTH, sanitizeFigureGgb, sanitizeFigureSvg } from "@/lib/figure-svg";
+import { sanitizeOptions } from "@/lib/question-schema";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
 import { getAppTimeZone } from "@/lib/config";
 import { inferQuestionType } from "@/lib/question-type";
 
-const logger = createLogger('api:error-items');
+const logger = createLogger("api:error-items");
 
 const importSchema = z.object({
     questionText: z.string().max(20000).nullish(),
     answerText: z.string().max(20000).nullish(),
     analysis: z.string().max(50000).nullish(),
-    wrongAnswerText: z.string().max(20000).nullish(),
-    mistakeAnalysis: z.string().max(50000).nullish(),
-    mistakeStatus: z.string().max(30).nullish(),
     knowledgePoints: z.preprocess(
-        (value) => typeof value === 'string' ? value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean) : value,
+        (value) => typeof value === "string" ? value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean) : value,
         z.array(z.string().trim().min(1).max(200)).max(100).optional(),
     ),
-    originalImageUrl: z.string().max(20 * 1024 * 1024).default(''),
+    originalImageUrl: z.string().max(20 * 1024 * 1024).default(""),
     subjectId: z.string().nullish(),
     subjectName: z.string().max(100).nullish(),
     gradeSemester: z.string().max(100).nullish(),
     paperLevel: z.string().max(30).nullish(),
     difficultyStars: z.number().int().min(1).max(5).nullish(),
-    questionType: z.enum(['choice', 'fill_in', 'solution']).nullish(),
+    questionType: z.enum(["choice", "fill_in", "solution"]).nullish(),
     hasFigure: z.boolean().optional(),
     figureSvg: z.string().max(MAX_FIGURE_SVG_LENGTH).nullish(),
+    figureGgb: z.string().max(MAX_FIGURE_GGB_LENGTH).nullish(),
     options: z.union([z.string(), z.array(z.any())]).nullish(),
     geogebraCommands: z.string().nullish(),
-    svgAnimation: z.string().max(MAX_SVG_ANIMATION_LENGTH).nullish(),
 });
 
 export async function POST(req: Request) {
-    logger.info('POST /api/error-items called');
-
-    const session = await getServerSession(authOptions);
+    logger.info("POST /api/error-items called");
 
     try {
         const parsed = importSchema.safeParse(await req.json());
-        if (!parsed.success) return validationError('Invalid question import', parsed.error.issues);
+        if (!parsed.success) return validationError("Invalid question import", parsed.error.issues);
         const body = parsed.data;
         const {
             questionText,
             answerText,
             analysis,
-            wrongAnswerText,
-            mistakeAnalysis,
-            mistakeStatus,
             knowledgePoints,
             originalImageUrl,
             subjectId: requestedSubjectId,
@@ -72,151 +59,82 @@ export async function POST(req: Request) {
             difficultyStars,
             geogebraCommands,
         } = body;
-        // 配图 SVG 入库前再净化一次，无效时丢弃
+
         const figureSvg = sanitizeFigureSvg(body.figureSvg);
+        const figureGgb = figureSvg ? sanitizeFigureGgb(body.figureGgb) : null;
         const hasFigure = !!body.hasFigure || figureSvg !== null;
-        const svgAnimation = sanitizeSvgAnimation(body.svgAnimation);
         const parsedOptions = sanitizeOptions(body.options);
         const optionsStr = parsedOptions ? JSON.stringify(parsedOptions) : null;
 
-        // 记录请求参数（不记录完整图片数据）
-        logger.debug({
-            hasQuestionText: !!questionText,
-            questionTextLength: questionText?.length || 0,
-            hasAnswerText: !!answerText,
-            hasAnalysis: !!analysis,
-            hasWrongAnswerText: !!wrongAnswerText,
-            hasMistakeAnalysis: !!mistakeAnalysis,
-            mistakeStatus,
-            knowledgePointsCount: Array.isArray(knowledgePoints) ? knowledgePoints.length : 0,
-            hasImage: !!originalImageUrl,
-            imageSize: originalImageUrl?.length || 0,
-            subjectId: requestedSubjectId,
-            subjectName,
-            gradeSemester,
-            paperLevel,
-            hasGeogebraCommands: !!geogebraCommands,
-        }, 'Request parameters received');
-
-        // 查找用户
-        let user;
-        if (session?.user?.email) {
-            user = await prisma.user.findUnique({
-                where: { email: session.user.email },
-            });
-            logger.debug({ userId: user?.id, email: session.user.email }, 'User lookup result');
-        } else {
-            logger.warn('No session email found');
-        }
-
-        if (!user) {
-            logger.warn({ sessionEmail: session?.user?.email }, 'User not found in DB');
-            return unauthorized("No user found in DB");
-        }
+        const user = await getLocalUser();
 
         const result = await runQuestionImportTransaction(async (tx) => {
             const duplicate = await findDuplicateQuestion(tx, user.id, body);
-            if (duplicate) return recordDuplicateQuestion(tx, user.id, duplicate, body);
+            if (duplicate) return formatDuplicateQuestion(tx, user.id, duplicate);
 
-            // 未指定错题本时，按学科名匹配或新建错题本
             let subjectId: string | undefined = requestedSubjectId || undefined;
-            if (!subjectId && typeof subjectName === 'string' && subjectName.trim()) {
+            if (!subjectId && typeof subjectName === "string" && subjectName.trim()) {
                 subjectId = (await resolveNotebookForSubject(user.id, subjectName, tx)).id;
             }
 
-            // 计算年级
             let finalGradeSemester = gradeSemester;
             if (!finalGradeSemester && user.educationStage && user.enrollmentYear) {
-                finalGradeSemester = calculateGrade(user.educationStage, user.enrollmentYear, new Date(), 'en', getAppTimeZone());
-                logger.debug({ finalGradeSemester, educationStage: user.educationStage, enrollmentYear: user.enrollmentYear }, 'Grade calculated');
+                finalGradeSemester = calculateGrade(user.educationStage, user.enrollmentYear, new Date(), "zh", getAppTimeZone());
             }
 
-            // 处理知识点标签（去重并清理空白）
             const tagNames: string[] = Array.isArray(knowledgePoints)
                 ? Array.from(new Set(knowledgePoints.map((t) => t.trim()).filter(Boolean)))
                 : [];
             const tagConnections: { id: string }[] = [];
 
-            // 推断学科（优先用题库名称，回退用传入的 subjectName）
-            const subject = await tx.subject.findUnique({ where: { id: subjectId || '' } });
-            const subjectKey = inferSubjectFromName(subject?.name ?? subjectName ?? null) || 'other';
-            logger.debug({ subjectId, subjectName: subject?.name ?? subjectName, subjectKey }, 'Subject inferred');
+            const subject = subjectId ? await tx.subject.findUnique({ where: { id: subjectId } }) : null;
+            const subjectKey = inferSubjectFromName(subject?.name ?? subjectName ?? null) || "math";
 
-            // 处理每个标签（优先复用教材现有标准标签，避免与教材重名却变成自定义标签）
             for (const tagName of tagNames) {
-                try {
-                    const tag = await resolveOrCreateKnowledgeTag(
-                        tagName,
-                        user.id,
-                        subjectKey,
-                        finalGradeSemester,
-                        tx
-                    );
-                    tagConnections.push({ id: tag.id });
-                } catch (tagError) {
-                    logger.error({ tagName, error: tagError }, 'Error processing tag');
-                    throw tagError;
-                }
+                const tag = await resolveOrCreateKnowledgeTag(
+                    tagName,
+                    user.id,
+                    subjectKey,
+                    finalGradeSemester,
+                    tx,
+                );
+                tagConnections.push({ id: tag.id });
             }
 
-            logger.info({ tagNames, tagConnectionsCount: tagConnections.length }, 'Creating ErrorItem with tags');
-
-            // 创建错题记录
-            try {
-                const errorItem = await tx.errorItem.create({
-                    data: {
-                        shortId: await generateUniqueShortId(tx),
-                        userId: user.id,
-                        subjectId: subjectId || undefined,
-                        originalImageUrl,
-                        questionText,
-                        answerText,
-                        analysis,
-                        wrongAnswerText: wrongAnswerText || null,
-                        mistakeAnalysis: mistakeAnalysis || null,
-                        mistakeStatus: normalizeMistakeStatusForSave(mistakeStatus, wrongAnswerText),
-                        knowledgePoints: JSON.stringify(tagNames),
-                        gradeSemester: finalGradeSemester,
-                        paperLevel: paperLevel ?? getDefaultPaperLevel(difficultyStars),
-                        difficultyStars: difficultyStars ?? null,
-                        questionType: body.questionType || inferQuestionType(questionText, answerText, analysis),
-                        hasFigure,
-                        figureSvg,
-                        options: optionsStr,
-                        geogebraCommands: geogebraCommands || null,
-                        svgAnimation: svgAnimation || null,
-                        masteryLevel: 0,
-                        tags: {
-                            connect: tagConnections,
-                        },
-                    },
-                    include: {
-                        tags: true,
-                        subject: { select: { id: true, name: true } },
-                    },
-                });
-
-                logger.info({ errorItemId: errorItem.id, tagsCount: errorItem.tags?.length || 0 }, 'ErrorItem created successfully');
-                return errorItem;
-            } catch (dbError) {
-                logger.error({
-                    error: dbError,
+            return tx.errorItem.create({
+                data: {
+                    shortId: await generateUniqueShortId(tx),
                     userId: user.id,
-                    subjectId,
-                    tagConnectionsCount: tagConnections.length
-                }, 'Database error creating ErrorItem');
-                throw dbError;
-            }
+                    subjectId: subjectId || undefined,
+                    originalImageUrl,
+                    questionText,
+                    answerText,
+                    analysis,
+                    knowledgePoints: JSON.stringify(tagNames),
+                    gradeSemester: finalGradeSemester,
+                    paperLevel: paperLevel ?? getDefaultPaperLevel(difficultyStars),
+                    difficultyStars: difficultyStars ?? null,
+                    questionType: body.questionType || inferQuestionType(questionText, answerText, analysis),
+                    hasFigure,
+                    figureSvg,
+                    figureGgb,
+                    options: optionsStr,
+                    geogebraCommands: geogebraCommands || null,
+                    tags: {
+                        connect: tagConnections,
+                    },
+                },
+                include: {
+                    tags: true,
+                    subject: { select: { id: true, name: true } },
+                },
+            });
         });
-        const duplicate = 'duplicate' in result && result.duplicate;
-        if (duplicate) scheduleMasteryEvaluation([result.id]);
+
+        const duplicate = "duplicate" in result && result.duplicate;
         return NextResponse.json(result, { status: duplicate ? 200 : 201 });
     } catch (error) {
-        logger.error({
-            error,
-            errorMessage: error instanceof Error ? error.message : String(error),
-            errorStack: error instanceof Error ? error.stack : undefined
-        }, 'Error saving item');
+        logger.error({ error }, "Error saving item");
         return internalError("Failed to save error item");
     }
 }

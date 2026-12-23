@@ -38,9 +38,6 @@ export const ErrorCode = {
     VALIDATION_ERROR: 'VALIDATION_ERROR',
     OPERATION_NOT_ALLOWED: 'OPERATION_NOT_ALLOWED',
 
-    // 请求过多 (429)
-    AI_DAILY_LIMIT_EXCEEDED: 'AI_DAILY_LIMIT_EXCEEDED',
-
     // 冲突 (409)
     CONFLICT: 'CONFLICT',
     ALREADY_EXISTS: 'ALREADY_EXISTS',
@@ -48,7 +45,6 @@ export const ErrorCode = {
     // 服务器错误 (500)
     INTERNAL_ERROR: 'INTERNAL_ERROR',
     DATABASE_ERROR: 'DATABASE_ERROR',
-    AI_ERROR: 'AI_ERROR',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];

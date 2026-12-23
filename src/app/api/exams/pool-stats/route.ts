@@ -1,27 +1,16 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/current-user";
-import { unauthorized, internalError } from "@/lib/api-errors";
+import { getLocalUser } from "@/lib/local-user";
+import { internalError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
 import { getExamPoolStats } from "@/lib/exam";
-import type { ExamScope } from "@/types/api";
 
-const logger = createLogger('api:exams:pool-stats');
+const logger = createLogger("api:exams:pool-stats");
 
-/**
- * GET /api/exams/pool-stats?subjectIds=id1,id2&scope=all
- * 查询指定题库分类中各题型以及各题型下知识点的题目储备量，供组卷抽屉规则面板实时预检
- */
 export async function GET(req: Request) {
     try {
-        const user = await getCurrentUser();
-        if (!user) {
-            return unauthorized("Authentication required");
-        }
-
+        const user = await getLocalUser();
         const { searchParams } = new URL(req.url);
         const subjectIdsRaw = searchParams.get("subjectIds");
-        const scope = (searchParams.get("scope") as ExamScope) || "all";
-
         const subjectIds = subjectIdsRaw
             ? subjectIdsRaw.split(",").map((s) => s.trim()).filter(Boolean)
             : [];
@@ -34,10 +23,10 @@ export async function GET(req: Request) {
             });
         }
 
-        const stats = await getExamPoolStats(user.id, subjectIds, scope);
+        const stats = await getExamPoolStats(user.id, subjectIds);
         return NextResponse.json(stats);
     } catch (error) {
-        logger.error({ error }, 'Error fetching exam pool stats');
+        logger.error({ error }, "Error fetching exam pool stats");
         return internalError("Failed to fetch exam pool stats");
     }
 }

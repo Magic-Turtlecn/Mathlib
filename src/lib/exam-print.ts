@@ -1,5 +1,5 @@
-/** 与项目依赖版本一致的 KaTeX 样式，导出的 HTML 依赖它渲染公式 */
-export const KATEX_CSS_URL = "https://cdn.jsdelivr.net/npm/katex@0.19.0/dist/katex.min.css";
+/** 本地离线自包含的 KaTeX 样式表路径（由 scripts/build-katex-offline.js 生成） */
+export const KATEX_OFFLINE_CSS_PATH = "/katex-offline.css";
 
 /** 试卷打印样式：页面内与导出的独立 HTML 共用，不依赖 Tailwind */
 export const EXAM_PRINT_CSS = `
@@ -25,19 +25,30 @@ export const EXAM_PRINT_CSS = `
 `;
 
 function escapeHtml(value: string): string {
-    return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
+    return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
 }
 
-/** 将页面上已渲染好的试卷 HTML 包装成可离线打开的独立文档 */
-export function buildExamHtmlDocument(title: string, bodyHtml: string, lang: string = 'zh-CN'): string {
+function escapeStyleContent(css: string): string {
+    return css.replace(/<\/style/gi, "<\\/style");
+}
+
+/** 将页面上已渲染好的试卷 HTML 包装成完全离线可用的独立文档（内联 KaTeX 样式与字体） */
+export function buildExamHtmlDocument(
+    title: string,
+    bodyHtml: string,
+    lang: string = "zh-CN",
+    inlineKatexCss: string = "",
+): string {
+    const katexStyleBlock = inlineKatexCss
+        ? `<style>${escapeStyleContent(inlineKatexCss)}</style>\n`
+        : "";
     return `<!doctype html>
 <html lang="${escapeHtml(lang)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="${KATEX_CSS_URL}">
-<style>body { margin: 0; background: #fff; }${EXAM_PRINT_CSS}</style>
+${katexStyleBlock}<style>body { margin: 0; background: #fff; }${EXAM_PRINT_CSS}</style>
 </head>
 <body>
 ${bodyHtml}
@@ -92,8 +103,8 @@ export function groupExamQuestionsByType<T extends GroupableExamQuestion>(
 }
 
 /** 生成下载用的文件名，去掉文件系统不允许的字符 */
-export function examFileName(title: string, extension: string = 'html'): string {
-    const base = title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80) || 'exam';
-    const ext = extension.replace(/^\.+/, '') || 'html';
+export function examFileName(title: string, extension: string = "html"): string {
+    const base = title.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 80) || "exam";
+    const ext = extension.replace(/^\.+/, "") || "html";
     return `${base}.${ext}`;
 }

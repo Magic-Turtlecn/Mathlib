@@ -5,8 +5,20 @@
  * 保存前仍做净化，防止导出的 HTML 或其他用途中出现脚本和外部资源。
  */
 
-/** 单个配图的最大长度（字符） */
-export const MAX_FIGURE_SVG_LENGTH = 100_000;
+/** 单个配图的最大长度（字符，放宽至 500KB 以兼容 GeoGebra 导出的复杂矢量曲线与文字路径） */
+export const MAX_FIGURE_SVG_LENGTH = 500_000;
+
+/** 单个 GeoGebra 工程（.ggb Base64）的最大长度（字符，约 10MB） */
+export const MAX_FIGURE_GGB_LENGTH = 10 * 1024 * 1024;
+
+/** 简单校验 GeoGebra .ggb Base64 数据格式与长度上限 */
+export function sanitizeFigureGgb(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > MAX_FIGURE_GGB_LENGTH) return null;
+    if (!/^[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
+    return trimmed;
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

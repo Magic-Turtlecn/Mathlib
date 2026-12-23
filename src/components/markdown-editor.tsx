@@ -27,13 +27,22 @@ export function MarkdownEditor({ value, onChange, className, ...textareaProps }:
     const panelId = useId();
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const lastSelectionRef = useRef<{ start: number; end: number } | null>(null);
+    const pendingSelectionRafRef = useRef<number | null>(null);
 
     const tabs: { mode: EditorMode; label: string; icon: typeof Code2 }[] = [
         { mode: "source", label: t.markdownEditor.source, icon: Code2 },
         { mode: "preview", label: t.markdownEditor.preview, icon: Eye },
     ];
 
+    const cancelPendingSelectionRaf = () => {
+        if (pendingSelectionRafRef.current !== null) {
+            cancelAnimationFrame(pendingSelectionRafRef.current);
+            pendingSelectionRafRef.current = null;
+        }
+    };
+
     const recordSelection = () => {
+        cancelPendingSelectionRaf();
         const el = textareaRef.current;
         if (!el || typeof el.selectionStart !== "number") return;
         lastSelectionRef.current = {
@@ -79,7 +88,9 @@ export function MarkdownEditor({ value, onChange, className, ...textareaProps }:
         lastSelectionRef.current = { start: nextCursor, end: nextCursor };
         onChange(nextValue);
 
-        requestAnimationFrame(() => {
+        cancelPendingSelectionRaf();
+        pendingSelectionRafRef.current = requestAnimationFrame(() => {
+            pendingSelectionRafRef.current = null;
             if (!textareaRef.current) return;
             textareaRef.current.focus();
             textareaRef.current.setSelectionRange(nextCursor, nextCursor);

@@ -141,7 +141,6 @@ describe('TextInputZone 录入时附加自定义标签', () => {
             root.render(
                 <LanguageProvider>
                     <TextInputZone
-                        onSubmit={vi.fn()}
                         onDirectImportPackage={onDirectImportPackage}
                         isAnalyzing={false}
                         customTags={['期中压轴']}

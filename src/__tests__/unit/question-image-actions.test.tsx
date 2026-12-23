@@ -43,7 +43,6 @@ const baseItem: ErrorItemDetail = {
     analysis: '解析',
     knowledgePoints: '[]',
     tags: [],
-    masteryLevel: 0,
     originalImageUrl: 'data:image/png;base64,QUJD',
     userNotes: null,
 };
@@ -128,7 +127,7 @@ describe('QuestionCard 原题图片与配图移除操作', () => {
         await act(async () => removeFigureBtn!.click());
 
         expect(confirmDialog).toHaveBeenCalledTimes(1);
-        expect(saveFields).toHaveBeenCalledWith({ figureSvg: null, hasFigure: false });
+        expect(saveFields).toHaveBeenCalledWith({ figureSvg: null, figureGgb: null, hasFigure: false });
         expect(toast.success).toHaveBeenCalled();
     });
 

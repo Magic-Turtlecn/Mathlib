@@ -22,7 +22,7 @@ import { latexToMath } from "docx/math";
 import { groupExamQuestionsByType } from "@/lib/exam-print";
 import { sanitizeFigureSvg } from "@/lib/figure-svg";
 import { extractMathSegments, type MathSegment } from "@/lib/markdown-math";
-import type { QuestionOption } from "@/lib/ai/schema";
+import type { QuestionOption } from "@/lib/question-schema";
 import type { ExamPaperDetail, ExamQuestionDetail } from "@/types/api";
 
 /** 栅格化后的 PNG 图片数据及逻辑显示尺寸（px，96 DPI） */

@@ -15,6 +15,7 @@ import {
     serializeFigureSpecToSvg,
 } from '@/lib/figure-spec';
 import type { FigureSpec } from '@/lib/figure-spec';
+import { buildSvgMathLabelPrimitives } from '@/lib/svg-math-label';
 import { sanitizeFigureSvg } from '@/lib/figure-svg';
 import { UNIVERSAL_AGENT_SYSTEM_PROMPT } from '@/lib/agent-prompt-template';
 
@@ -538,5 +539,47 @@ describe('figure-spec', () => {
         const roundTripped = parseSvgToFigureSpec(svg)!;
         expect(roundTripped.points[0].dotRadius).toBe(1.5);
         expect(roundTripped.points[1].dotRadius).toBe(4.5);
+    });
+
+    it('根号文本标注在序列化 SVG 中生成顶部横线包裹根号内元素，并支持往返反解', () => {
+        const prim = buildSvgMathLabelPrimitives({
+            text: '2√(x + 1)',
+            x: 160,
+            y: 120,
+            fontSize: 14,
+            anchor: 'middle',
+        });
+        expect(prim).not.toBeNull();
+        expect(prim?.paths).toHaveLength(1);
+        expect(prim?.texts.map((t) => t.text)).toEqual(['2', 'x + 1']);
+
+        const latexPrim = buildSvgMathLabelPrimitives({
+            text: '$\\sqrt{x^2 + 1}$',
+            x: 160,
+            y: 120,
+        });
+        expect(latexPrim).not.toBeNull();
+        expect(latexPrim?.paths).toHaveLength(1);
+        expect(latexPrim?.texts.map((t) => t.text)).toEqual(['x^2 + 1']);
+
+        const spec = parseFigureSpec({
+            width: 320,
+            height: 240,
+            labels: [
+                { text: '√(x + 1)', x: 160, y: 120 },
+                { text: '³√8', x: 80, y: 60 },
+            ],
+        })!;
+
+        const svg = serializeFigureSpecToSvg(spec)!;
+        expect(svg).toContain('data-label-text="√(x + 1)"');
+        expect(svg).toContain('<path d="M ');
+        expect(svg).toContain('>x + 1</text>');
+        expect(svg).not.toContain('>(x + 1)</text>');
+        expect(svg).toContain('data-label-text="³√8"');
+
+        const roundTripped = parseSvgToFigureSpec(svg)!;
+        expect(roundTripped.segments).toHaveLength(0);
+        expect(roundTripped.labels.map((l) => l.text)).toEqual(['√(x + 1)', '³√8']);
     });
 });

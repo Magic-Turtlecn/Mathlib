@@ -104,12 +104,10 @@ describe('按阶段估算进度并显示实际用时', () => {
         expect(estimatedProgress()).toBe('50');
     });
 
-    it('长任务使用时分秒格式，英文界面也明确标注估算', async () => {
-        localStorage.setItem('app-language', 'en');
+    it('长任务使用时分秒格式显示', async () => {
         await renderStatus('analyzing');
         advance(3615);
-        expect(container.textContent).toContain('Waiting for AI analysis...');
-        expect(container.textContent).toContain('Stage estimate: 50%');
-        expect(elapsed()).toBe('Elapsed: 01:00:15');
+        expect(container.textContent).toContain('阶段估算：50%');
+        expect(elapsed()).toBe('已用时：01:00:15');
     });
 });

@@ -6,13 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
-    Loader2,
     PenLine,
-    Sparkles,
     Copy,
     CheckCircle2,
     ChevronDown,
     ChevronUp,
+    AlertCircle,
 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
@@ -28,7 +27,6 @@ import { PackageSinglePanel } from "./package-import/package-single-panel";
 import { QuestionPackagePreviewDialog } from "./package-import/question-package-preview-dialog";
 
 interface TextInputZoneProps {
-    onSubmit: (questionText: string) => Promise<void>;
     onDirectImportPackage?: (pkg: ParsedQuestionPackage) => Promise<void>;
     onDirectImportPackages?: (pkgs: ParsedQuestionPackage[]) => Promise<void>;
     onImportSingleFromPreview?: (pkg: ParsedQuestionPackage) => Promise<boolean>;
@@ -40,7 +38,6 @@ interface TextInputZoneProps {
 }
 
 export function TextInputZone({
-    onSubmit,
     onDirectImportPackage,
     onDirectImportPackages,
     onImportSingleFromPreview,
@@ -55,7 +52,7 @@ export function TextInputZone({
     const [localCustomTags, setLocalCustomTags] = useState<string[]>([]);
     const [isSavingDirect, setIsSavingDirect] = useState(false);
     const [savingProgress, setSavingProgress] = useState<{ current: number; total: number } | null>(null);
-    const [showPromptHelp, setShowPromptHelp] = useState(false);
+    const [showPromptHelp, setShowPromptHelp] = useState(true);
 
     const customTags = controlledCustomTags ?? localCustomTags;
     const setCustomTags = onCustomTagsChange ?? setLocalCustomTags;
@@ -260,7 +257,6 @@ export function TextInputZone({
 
     const handleSubmit = async () => {
         if (!questionText.trim()) return;
-        // 如果输入的内容是多题或单题结构化题包，优先走直接录入
         if (isMultiPackage) {
             await handleDirectImportBatch();
             return;
@@ -269,7 +265,7 @@ export function TextInputZone({
             await handleDirectImportSingle();
             return;
         }
-        await onSubmit(questionText.trim());
+        toast.warning("未识别到有效的 JSON 题包，请先复制提示词发送给外部 AI，再粘贴其返回的 JSON 内容。");
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -322,7 +318,7 @@ export function TextInputZone({
                         onChange={(e) => setQuestionText(e.target.value)}
                         onKeyDown={handleKeyDown}
                         placeholder={
-                            "在此粘贴任意文本：\n1. 普通题干：由内置 AI 进行解答与分类\n2. 外部 Agent 生成的单题或多题 JSON 数组：自动识别分类、标签与题解，一键免 API 批量入库！\n\nCtrl+Enter 快捷提交"
+                            "在此粘贴外部 AI（ChatGPT、Claude、DeepSeek、Kimi、豆包等）生成的单题或多题 JSON 数据包：\n自动识别题型、分类、标签、配图与题解，支持预览编辑与一键批量入库！\n\nCtrl+Enter 快捷入库"
                         }
                         className="min-h-[220px] font-mono text-sm resize-y"
                         disabled={isAnalyzing || isSavingDirect}
@@ -366,33 +362,22 @@ export function TextInputZone({
                         isSavingDirect={isSavingDirect}
                     />
                 ) : (
-                    /* 普通题干提交按钮 */
-                    <>
+                    /* 未识别为 JSON 题包时的引导提示 */
+                    <div className="space-y-2">
                         {defaultNotebookName && (
                             <p className="text-xs text-muted-foreground">
                                 {t.notebooks?.title || "所属分类"}: {defaultNotebookName}
                             </p>
                         )}
-
-                        <Button
-                            onClick={handleSubmit}
-                            disabled={!questionText.trim() || isAnalyzing}
-                            className="w-full bg-gradient-to-r from-indigo-600 to-violet-500 font-medium text-white hover:from-indigo-700 hover:to-violet-600"
-                            size="lg"
-                        >
-                            {isAnalyzing ? (
-                                <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    {t.editor?.reanswering || "AI solving..."}
-                                </>
-                            ) : (
-                                <>
-                                    <Sparkles className="mr-2 h-4 w-4" />
-                                    {t.app?.aiSolve || "AI 解题并录入"}
-                                </>
-                            )}
-                        </Button>
-                    </>
+                        {questionText.trim() && (
+                            <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                                <span>
+                                    暂未识别到有效的 JSON 题目数据包。请先点击上方<strong>「复制通用 Agent 提示词」</strong>发给任意外部 AI 并附上题目，再将回复的 JSON 粘贴到此处；若需纯手工填写，请切换至上方<strong>「直接录入」</strong>。
+                                </span>
+                            </div>
+                        )}
+                    </div>
                 )}
 
                 {/* 题目预览与编辑弹窗 */}
@@ -420,7 +405,7 @@ export function TextInputZone({
                         className="flex items-center justify-between w-full text-muted-foreground hover:text-foreground py-1 transition-colors"
                     >
                         <span className="flex items-center gap-1.5 font-medium">
-                            💡 不想消耗系统 API？如何使用任意外部 AI Agent 零成本出题并录入？
+                            💡 如何使用任意外部 AI（ChatGPT / Claude / DeepSeek / Kimi / 豆包 等）出题并录入？
                         </span>
                         {showPromptHelp ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </button>
@@ -428,7 +413,7 @@ export function TextInputZone({
                     {showPromptHelp && (
                         <div className="mt-2 space-y-2.5 p-3 rounded-lg bg-muted/50 border text-muted-foreground leading-relaxed">
                             <p>
-                                <strong>免 API 工作流（推荐，支持单题与一图多题批量录入）：</strong>
+                                <strong>外部 AI 题包导入流程（支持单题与一图多题批量录入，无需配置 API）：</strong>
                             </p>
                             <ol className="list-decimal list-inside space-y-1 pl-1">
                                 <li>

@@ -65,7 +65,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const pendingItemIdRef = useRef<string | null>(null);
 
     const filters: ErrorListFilters = useMemo(() => ({
-        subjectId, search, mastery: "all", timeRange: timeFilter, tag: selectedTag,
+        subjectId, search, timeRange: timeFilter, tag: selectedTag,
         gradeSemester: gradeFilter, chapter: chapterFilter, paperLevel: paperLevelFilter,
         questionType: questionTypeFilter,
     }), [subjectId, search, timeFilter, selectedTag, gradeFilter, chapterFilter, paperLevelFilter, questionTypeFilter]);
@@ -92,7 +92,6 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
             prevFiltersRef.current = {
                 subjectId,
                 search: snapshot.search,
-                mastery: "all",
                 timeRange: snapshot.timeFilter,
                 tag: snapshot.selectedTag,
                 gradeSemester: snapshot.gradeFilter,

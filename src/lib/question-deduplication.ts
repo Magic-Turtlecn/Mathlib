@@ -1,16 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { DEFAULT_QUESTION_DUPLICATE_THRESHOLD, duplicateQuestionSimilarity } from '@/lib/question-similarity';
-import { translations } from '@/lib/translations';
 
 export interface ImportedQuestionContent {
     questionText?: string | null;
-    ocrText?: string | null;
-    answerText?: string | null;
-    analysis?: string | null;
-    wrongAnswerText?: string | null;
-    mistakeAnalysis?: string | null;
-    originalImageUrl?: string | null;
 }
 
 interface DuplicateQuestion {
@@ -18,13 +11,13 @@ interface DuplicateQuestion {
     similarity: number;
 }
 
-/** 分页比较当前用户的完整题库；不同错题本也参与判重，不受导入时间限制。 */
+/** 分页比较当前用户的完整题库；不同题库分类也参与判重。 */
 export async function findDuplicateQuestion(
     client: Prisma.TransactionClient,
     userId: string,
     content: ImportedQuestionContent,
 ): Promise<DuplicateQuestion | null> {
-    const text = content.questionText?.trim() || content.ocrText?.trim();
+    const text = content.questionText?.trim();
     if (!text) return null;
     const user = await client.user.findUnique({ where: { id: userId }, select: { questionDuplicateThreshold: true } });
     const threshold = user?.questionDuplicateThreshold ?? DEFAULT_QUESTION_DUPLICATE_THRESHOLD;
@@ -36,13 +29,13 @@ export async function findDuplicateQuestion(
     while (true) {
         const candidates = await client.errorItem.findMany({
             where: { userId },
-            select: { id: true, questionText: true, ocrText: true },
+            select: { id: true, questionText: true },
             orderBy: { id: 'asc' },
             take: pageSize,
             ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         for (const candidate of candidates) {
-            const candidateText = candidate.questionText?.trim() || candidate.ocrText?.trim();
+            const candidateText = candidate.questionText?.trim();
             if (!candidateText) continue;
             const similarity = duplicateQuestionSimilarity(text, candidateText, threshold);
             if (similarity !== null && (!bestMatch || similarity > bestMatch.similarity)) {
@@ -55,44 +48,25 @@ export async function findDuplicateQuestion(
     }
 }
 
-/** 与判重处于同一事务内，保存本次做错快照，原题内容和历史记录均保留。 */
-export async function recordDuplicateQuestion(
+/** 返回命中的原题，不再写入任何做错/练习记录。 */
+export async function formatDuplicateQuestion(
     client: Prisma.TransactionClient,
     userId: string,
     duplicate: DuplicateQuestion,
-    content: ImportedQuestionContent,
 ) {
     const existing = await client.errorItem.findFirstOrThrow({
         where: { id: duplicate.id, userId },
         include: { tags: true, subject: { select: { id: true, name: true } } },
     });
-    const record = await client.practiceRecord.create({
-        data: {
-            userId,
-            errorItemId: existing.id,
-            subject: existing.subject?.name ?? null,
-            result: 'wrong',
-            isCorrect: false,
-            source: 'duplicate_import',
-            questionText: content.questionText?.trim() || content.ocrText?.trim() || existing.questionText,
-            answerText: content.answerText || null,
-            analysis: content.analysis || null,
-            wrongAnswerText: content.wrongAnswerText || null,
-            mistakeAnalysis: content.mistakeAnalysis || null,
-            originalImageUrl: content.originalImageUrl || null,
-        },
-    });
     return {
         ...existing,
         duplicate: true as const,
         similarity: duplicate.similarity,
-        mistakeRecorded: true as const,
-        practiceRecordId: record.id,
-        message: translations.zh.importFlow.duplicate,
+        message: '检测到重复题目，已为你定位到题库中已有题目。',
     };
 }
 
-// 进程内导入事务队列：SQLite 同一时刻只允许一个写事务，先读后写的并发事务在慢机器上会互相等待写锁直到超时
+// 进程内导入事务队列：SQLite 同一时刻只允许一个写事务
 let importQueue: Promise<unknown> = Promise.resolve();
 
 function isRetryableWriteConflict(error: unknown): boolean {
@@ -111,7 +85,7 @@ async function runWithRetry<T>(operation: (client: Prisma.TransactionClient) => 
     }
 }
 
-/** 判重与写入一起提交，并在进程内串行执行，避免同时导入的相同题目都判为新题或互相锁等待。 */
+/** 判重与写入一起提交，并在进程内串行执行，避免并发导入锁等待。 */
 export function runQuestionImportTransaction<T>(operation: (client: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     const run = importQueue.then(() => runWithRetry(operation));
     importQueue = run.catch(() => undefined);

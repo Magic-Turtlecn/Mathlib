@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { figureSvgToDataUri } from "@/lib/figure-svg";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { cn } from "@/lib/utils";
-import type { QuestionOption } from "@/lib/ai/schema";
+import type { QuestionOption } from "@/lib/question-schema";
 
 export interface QuestionOptionsProps {
     options?: QuestionOption[] | string | null;

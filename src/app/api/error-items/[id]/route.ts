@@ -1,46 +1,31 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
-import { unauthorized, forbidden, notFound, badRequest, internalError } from "@/lib/api-errors";
+import { prisma } from "@/lib/prisma";
+import { getLocalUser } from "@/lib/local-user";
+import { badRequest, internalError, notFound } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
 import { resolveOrCreateKnowledgeTag } from "@/lib/tag-recognition";
-import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { getDefaultPaperLevel } from "@/lib/paper-level";
-import { sanitizeSvgAnimation } from "@/lib/svg-animation";
 import { normalizeQuestionType } from "@/lib/question-type";
-import { sanitizeOptions } from "@/lib/ai/schema";
-import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
+import { sanitizeOptions } from "@/lib/question-schema";
+import { MAX_FIGURE_GGB_LENGTH, MAX_FIGURE_SVG_LENGTH, sanitizeFigureGgb, sanitizeFigureSvg } from "@/lib/figure-svg";
 
-const logger = createLogger('api:error-items:id');
+const logger = createLogger("api:error-items:id");
 
 export async function GET(
-    req: Request,
-    { params }: { params: Promise<{ id: string }> }
+    _req: Request,
+    { params }: { params: Promise<{ id: string }> },
 ) {
     const { id } = await params;
-    const session = await getServerSession(authOptions);
 
     try {
-        let user;
-        if (session?.user?.email) {
-            user = await prisma.user.findUnique({
-                where: { email: session.user.email },
-            });
-        }
-
-        if (!user) {
-            return unauthorized("Authentication required");
-        }
+        await getLocalUser();
 
         const errorItem = await prisma.errorItem.findUnique({
-            where: {
-                id: id,
-            },
+            where: { id },
             include: {
                 subject: true,
-                tags: true, // 包含标签关联
+                tags: true,
             },
         });
 
@@ -48,45 +33,47 @@ export async function GET(
             return notFound("Item not found");
         }
 
-        // Ensure the user owns this item
-        if (errorItem.userId !== user.id) {
-            return forbidden("Not authorized to access this item");
-        }
-
         return NextResponse.json({
             ...errorItem,
             questionType: normalizeQuestionType(errorItem.questionType, errorItem.questionText, errorItem.answerText, errorItem.analysis),
         });
     } catch (error) {
-        logger.error({ error }, 'Error fetching item');
+        logger.error({ error }, "Error fetching item");
         return internalError("Failed to fetch error item");
     }
 }
 
 export async function PUT(
     req: Request,
-    { params }: { params: Promise<{ id: string }> }
+    { params }: { params: Promise<{ id: string }> },
 ) {
     const { id } = await params;
-    const session = await getServerSession(authOptions);
 
     try {
-        let user;
-        if (session?.user?.email) {
-            user = await prisma.user.findUnique({
-                where: { email: session.user.email },
-            });
-        }
-
-        if (!user) {
-            return unauthorized("Authentication required");
-        }
-
+        const user = await getLocalUser();
         const body = await req.json();
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId, wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, svgAnimation, options, hasFigure, figureSvg } = body;
-        // 难度星级：1~5 的整数，null 表示清除
-        if (difficultyStars !== undefined && difficultyStars !== null
-            && !(Number.isInteger(difficultyStars) && difficultyStars >= 1 && difficultyStars <= 5)) {
+        const {
+            knowledgePoints,
+            gradeSemester,
+            paperLevel,
+            questionText,
+            answerText,
+            analysis,
+            subjectId,
+            geogebraCommands,
+            difficultyStars,
+            questionType,
+            options,
+            hasFigure,
+            figureSvg,
+            figureGgb,
+        } = body;
+
+        if (
+            difficultyStars !== undefined &&
+            difficultyStars !== null &&
+            !(Number.isInteger(difficultyStars) && difficultyStars >= 1 && difficultyStars <= 5)
+        ) {
             return badRequest("difficultyStars must be an integer from 1 to 5");
         }
 
@@ -99,11 +86,6 @@ export async function PUT(
             return notFound("Item not found");
         }
 
-        if (errorItem.userId !== user.id) {
-            return forbidden("Not authorized to update this item");
-        }
-
-        // 构建更新数据
         const updateData: Prisma.ErrorItemUpdateInput = {};
         if (gradeSemester !== undefined) updateData.gradeSemester = gradeSemester;
         if (paperLevel !== undefined) updateData.paperLevel = paperLevel;
@@ -114,39 +96,32 @@ export async function PUT(
         if (questionText !== undefined) updateData.questionText = questionText;
         if (answerText !== undefined) updateData.answerText = answerText;
         if (analysis !== undefined) updateData.analysis = analysis;
-        if (wrongAnswerText !== undefined) updateData.wrongAnswerText = wrongAnswerText || null;
-        if (mistakeAnalysis !== undefined) updateData.mistakeAnalysis = mistakeAnalysis || null;
         if (subjectId !== undefined) {
-            // 验证目标错题本存在且属于该用户
-            const targetSubject = await prisma.subject.findUnique({ where: { id: subjectId } });
-            if (!targetSubject || targetSubject.userId !== user.id) {
-                return forbidden("Not authorized to move to this notebook");
+            if (subjectId === "" || subjectId === null) {
+                updateData.subject = { disconnect: true };
+            } else {
+                const targetSubject = await prisma.subject.findUnique({ where: { id: subjectId } });
+                if (!targetSubject) {
+                    return notFound("Notebook not found");
+                }
+                updateData.subject = { connect: { id: subjectId } };
             }
-            updateData.subject = subjectId === "" ? { disconnect: true } : { connect: { id: subjectId } };
-        }
-        if (mistakeStatus !== undefined || wrongAnswerText !== undefined || mistakeAnalysis !== undefined) {
-            const nextWrongAnswerText = wrongAnswerText !== undefined ? wrongAnswerText : errorItem.wrongAnswerText;
-            // 只改错因分析或错误解答时沿用原作答状态
-            updateData.mistakeStatus = normalizeMistakeStatusForSave(
-                mistakeStatus !== undefined ? mistakeStatus : errorItem.mistakeStatus,
-                nextWrongAnswerText
-            );
         }
         if (geogebraCommands !== undefined) updateData.geogebraCommands = geogebraCommands || null;
-        if (svgAnimation !== undefined) updateData.svgAnimation = sanitizeSvgAnimation(svgAnimation);
         if (difficultyStars !== undefined) updateData.difficultyStars = difficultyStars;
         if (options !== undefined) {
             const parsed = sanitizeOptions(options);
             updateData.options = parsed ? JSON.stringify(parsed) : null;
         }
-        if (questionType !== undefined && (questionType === null || ['choice', 'fill_in', 'solution'].includes(questionType))) {
+        if (questionType !== undefined && (questionType === null || ["choice", "fill_in", "solution"].includes(questionType))) {
             updateData.questionType = questionType;
         }
         if (figureSvg !== undefined) {
-            if (figureSvg === null || (typeof figureSvg === 'string' && !figureSvg.trim())) {
+            if (figureSvg === null || (typeof figureSvg === "string" && !figureSvg.trim())) {
                 updateData.figureSvg = null;
+                updateData.figureGgb = null;
                 updateData.hasFigure = false;
-            } else if (typeof figureSvg === 'string') {
+            } else if (typeof figureSvg === "string") {
                 if (figureSvg.length > MAX_FIGURE_SVG_LENGTH) {
                     return badRequest("Figure SVG exceeds maximum length");
                 }
@@ -162,44 +137,47 @@ export async function PUT(
         } else if (hasFigure !== undefined) {
             updateData.hasFigure = Boolean(hasFigure);
         }
+        if (figureGgb !== undefined) {
+            if (figureGgb === null || (typeof figureGgb === "string" && !figureGgb.trim())) {
+                updateData.figureGgb = null;
+            } else if (typeof figureGgb === "string") {
+                if (figureGgb.length > MAX_FIGURE_GGB_LENGTH) {
+                    return badRequest("Figure GeoGebra data exceeds maximum length");
+                }
+                const sanitizedGgb = sanitizeFigureGgb(figureGgb);
+                if (!sanitizedGgb) {
+                    return badRequest("Invalid figure GeoGebra data");
+                }
+                updateData.figureGgb = sanitizedGgb;
+            } else {
+                return badRequest("Invalid figure GeoGebra data");
+            }
+        }
 
-        // 处理 knowledgePoints (标签)
         if (knowledgePoints !== undefined) {
             const tagNames: string[] = Array.isArray(knowledgePoints)
                 ? knowledgePoints
-                : typeof knowledgePoints === 'string'
+                : typeof knowledgePoints === "string"
                     ? JSON.parse(knowledgePoints)
                     : [];
-
-            // 推断学科
-            const subjectKey = errorItem.subject?.name?.toLowerCase().includes('math') ||
-                errorItem.subject?.name?.includes('数学')
-                ? 'math'
-                : errorItem.subject?.name?.toLowerCase().includes('english') ||
-                    errorItem.subject?.name?.includes('英语')
-                    ? 'english'
-                    : 'other';
 
             const contextGrade = gradeSemester !== undefined ? gradeSemester : errorItem.gradeSemester;
             const tagConnections: { id: string }[] = [];
             for (const rawTagName of tagNames) {
-                const trimmed = typeof rawTagName === 'string' ? rawTagName.trim() : '';
+                const trimmed = typeof rawTagName === "string" ? rawTagName.trim() : "";
                 if (!trimmed) continue;
-                const tag = await resolveOrCreateKnowledgeTag(trimmed, user.id, subjectKey, contextGrade);
+                const tag = await resolveOrCreateKnowledgeTag(trimmed, user.id, "math", contextGrade);
                 tagConnections.push({ id: tag.id });
             }
 
-            // 更新标签关联: 先断开所有，再连接新的
             updateData.tags = {
-                set: [], // 先清空
+                set: [],
                 connect: tagConnections,
             };
-
-            // 保留旧字段兼容
             updateData.knowledgePoints = JSON.stringify(tagNames);
         }
 
-        logger.info({ id }, 'Updating error item');
+        logger.info({ id }, "Updating error item");
 
         const updated = await prisma.errorItem.update({
             where: { id },
@@ -209,7 +187,7 @@ export async function PUT(
 
         return NextResponse.json(updated);
     } catch (error) {
-        logger.error({ error }, 'Error updating item');
+        logger.error({ error }, "Error updating item");
         return internalError("Failed to update error item");
     }
 }

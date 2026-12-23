@@ -5,8 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DifficultyStars } from "@/components/difficulty-stars";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { Eye, Trash2, Image as ImageIcon } from "lucide-react";
+import { Eye, Trash2, Image as ImageIcon, Wand2 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { parseGeogebraCommands } from "@/lib/geogebra-commands";
 import type { ParsedQuestionPackage } from "@/lib/question-package-parser";
 
 interface PackageItemCardProps {
@@ -27,6 +28,7 @@ export function PackageItemCard({
     onRemove,
 }: PackageItemCardProps) {
     const { t } = useLanguage();
+    const ggCommandCount = parseGeogebraCommands(pkg.geogebraCommands).length;
 
     return (
         <div
@@ -98,6 +100,17 @@ export function PackageItemCard({
                                 >
                                     <ImageIcon className="h-2.5 w-2.5" />
                                     配图
+                                </Badge>
+                            )}
+
+                            {ggCommandCount > 0 && (
+                                <Badge
+                                    variant="outline"
+                                    className="text-[10px] px-1.5 py-0 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 flex items-center gap-0.5"
+                                    title={`已附带 ${ggCommandCount} 条 GeoGebra 命令，打开编辑器可一键载入绘制`}
+                                >
+                                    <Wand2 className="h-2.5 w-2.5" />
+                                    GG 命令
                                 </Badge>
                             )}
 

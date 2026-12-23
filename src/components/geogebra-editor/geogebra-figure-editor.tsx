@@ -1,12 +1,11 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
     Loader2,
     RotateCcw,
     RefreshCw,
     SlidersHorizontal,
-    Sparkles,
     Wifi,
     WifiOff,
     Wand2,
@@ -27,11 +26,6 @@ export interface GeogebraExportResult {
     unsupported3d?: boolean;
 }
 
-export interface GeogebraGenerateResult {
-    commands: string[] | null;
-    message?: string;
-}
-
 export interface GeogebraFigureEditorHandle {
     exportFigure: () => Promise<GeogebraExportResult>;
     isReady: () => boolean;
@@ -41,7 +35,6 @@ interface GeogebraFigureEditorProps {
     initialGgb?: string | null;
     initialSvg?: string | null;
     initialCommands?: string | null;
-    onGenerateCommands?: () => Promise<GeogebraGenerateResult>;
     height?: number;
     fillHeight?: boolean;
     onReadyChange?: (ready: boolean) => void;
@@ -94,7 +87,7 @@ function resizeAppletToContainer(host: HTMLDivElement | null, api: GgbApi | null
 /**
  * 嵌入式完整原版 GeoGebra Classic 编辑器：
  * - 固定使用完整原版 Classic 界面（完整工具栏、顶部菜单栏、代数区与样式栏）
- * - 支持一键载入已有 AI GeoGebra 命令或调用 AI 生成底稿后手动微调
+ * - 支持一键载入题目自带的 GeoGebra 命令（geogebraCommands）直接绘制可编辑底稿
  * - 优先使用本地已缓存的离线包，未下载或异常时自动回退官方在线 CDN
  */
 export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, GeogebraFigureEditorProps>(
@@ -103,7 +96,6 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
             initialGgb,
             initialSvg,
             initialCommands,
-            onGenerateCommands,
             height = 600,
             fillHeight = true,
             onReadyChange,
@@ -123,16 +115,12 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
         const [runtimeInfo, setRuntimeInfo] = useState<GeogebraRuntimeInfo | null>(null);
         const [cropWhitespace, setCropWhitespace] = useState(true);
         const [reloadNonce, setReloadNonce] = useState(0);
-        const [availableCommands, setAvailableCommands] = useState<string[]>(() =>
-            parseGeogebraCommands(initialCommands)
+        const availableCommands = useMemo(
+            () => parseGeogebraCommands(initialCommands),
+            [initialCommands]
         );
-        const [generating, setGenerating] = useState(false);
 
         const isLegacySvgOnly = Boolean(initialSvg && !initialGgb);
-
-        useEffect(() => {
-            setAvailableCommands(parseGeogebraCommands(initialCommands));
-        }, [initialCommands]);
 
         const setReady = useCallback(
             (ready: boolean) => {
@@ -180,35 +168,8 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
         );
 
         const handleLoadDraft = async () => {
-            if (availableCommands.length === 0 || loading || generating) return;
+            if (availableCommands.length === 0 || loading) return;
             await applyCommandsToCanvas(availableCommands, true);
-        };
-
-        const handleGenerateDraft = async () => {
-            if (!onGenerateCommands || loading || generating) return;
-            const api = apiRef.current;
-            const existingObjects =
-                api && typeof api.getAllObjectNames === "function" ? api.getAllObjectNames() : [];
-            if (Array.isArray(existingObjects) && existingObjects.length > 0) {
-                const confirmed = await confirmDialog(t.geogebraEditor.overwriteConfirm);
-                if (!confirmed) return;
-            }
-            setGenerating(true);
-            try {
-                const result = await onGenerateCommands();
-                const cmds = result.commands ? parseGeogebraCommands(result.commands) : [];
-                if (cmds.length === 0) {
-                    toast.warning(result.message || t.geogebra.notSuitable);
-                    return;
-                }
-                setAvailableCommands(cmds);
-                await applyCommandsToCanvas(cmds, false);
-            } catch (err) {
-                frontendLogger.error("[GeogebraEditor]", "Generate draft failed", { error: err });
-                toast.error(t.geogebra.analyzeFailed);
-            } finally {
-                setGenerating(false);
-            }
         };
 
         useImperativeHandle(
@@ -420,45 +381,37 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
                 ref={containerRef}
                 className={fillHeight ? "flex flex-col h-full min-h-0 gap-1.5" : "flex flex-col gap-1.5"}
             >
-                {/* 精简顶栏：AI 底稿载入/生成、导出裁边开关、来源状态与清空 */}
+                {/* 精简顶栏：载入题目自带 GG 命令、导出裁边开关、来源状态与清空 */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-2.5 py-1 shrink-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                        {availableCommands.length > 0 && (
+                        <span
+                            title={
+                                availableCommands.length > 0
+                                    ? t.geogebraEditor.loadDraftHint.replace("{count}", String(availableCommands.length))
+                                    : t.geogebraEditor.loadDraftEmptyHint
+                            }
+                            className="inline-flex"
+                        >
                             <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
                                 onClick={handleLoadDraft}
-                                disabled={loading || generating}
-                                className="h-7 px-2.5 text-xs gap-1 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                                disabled={loading || availableCommands.length === 0}
+                                className={
+                                    availableCommands.length > 0
+                                        ? "h-7 px-2.5 text-xs gap-1 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                                        : "h-7 px-2.5 text-xs gap-1 text-muted-foreground"
+                                }
                             >
                                 <Wand2 className="h-3.5 w-3.5" />
-                                <span>{t.geogebraEditor.loadDraft}</span>
-                            </Button>
-                        )}
-                        {onGenerateCommands && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={handleGenerateDraft}
-                                disabled={loading || generating}
-                                className="h-7 px-2.5 text-xs gap-1 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
-                            >
-                                {generating ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                    <Sparkles className="h-3.5 w-3.5" />
-                                )}
                                 <span>
-                                    {generating
-                                        ? t.geogebraEditor.generatingDraft
-                                        : availableCommands.length > 0
-                                        ? t.geogebraEditor.regenerateDraft
-                                        : t.geogebraEditor.generateDraft}
+                                    {availableCommands.length > 0
+                                        ? `${t.geogebraEditor.loadDraft} (${availableCommands.length})`
+                                        : t.geogebraEditor.loadDraft}
                                 </span>
                             </Button>
-                        )}
+                        </span>
                         <Button
                             type="button"
                             variant={cropWhitespace ? "secondary" : "ghost"}
@@ -496,7 +449,7 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
                             variant="ghost"
                             size="sm"
                             onClick={handleClear}
-                            disabled={loading || generating}
+                            disabled={loading}
                             className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-destructive"
                         >
                             <RotateCcw className="h-3.5 w-3.5" />
@@ -506,8 +459,16 @@ export const GeogebraFigureEditor = forwardRef<GeogebraFigureEditorHandle, Geoge
                 </div>
 
                 {isLegacySvgOnly && (
-                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-800 dark:text-amber-200 shrink-0">
-                        {t.geogebraEditor.legacySvgNotice}
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200 shrink-0 space-y-0.5">
+                        <p>{t.geogebraEditor.legacySvgNotice}</p>
+                        {availableCommands.length > 0 && (
+                            <p className="font-medium">
+                                {t.geogebraEditor.legacySvgWithCommandsTip.replace(
+                                    "{count}",
+                                    String(availableCommands.length)
+                                )}
+                            </p>
+                        )}
                     </div>
                 )}
 

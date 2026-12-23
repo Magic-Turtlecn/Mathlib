@@ -191,6 +191,7 @@ describe('GeoGebra FigureEditorDialog', () => {
         expect(mockRuntime.api?.setAxesVisible).toHaveBeenCalledWith(false, false);
         expect(mockRuntime.api?.setGridVisible).toHaveBeenCalledWith(false);
         expect(document.body.textContent || '').toMatch(/历史矢量配图|legacy SVG figure/i);
+        expect(document.body.textContent || '').not.toMatch(/已附带.*GG 命令/);
 
         const saveBtn = findSaveButton();
         expect(saveBtn?.disabled).toBe(false);
@@ -230,13 +231,10 @@ describe('GeoGebra FigureEditorDialog', () => {
         expect(onOpenChange).not.toHaveBeenCalled();
     });
 
-    it('支持一键载入已有 AI 底稿命令以及调用 AI 生成底稿直接绘制', async () => {
+    it('有题目自带 GG 命令时一键载入绘制，无命令时按钮保留为禁用态并提示', async () => {
         mockRuntime.api = createMockApi({
             getAllObjectNames: vi.fn(() => []),
         });
-        const onGenerateCommands = vi.fn(async () => ({
-            commands: ['A=(0,0)', 'B=(4,0)', 'Segment(A,B)'],
-        }));
 
         await act(async () => {
             root.render(
@@ -244,8 +242,7 @@ describe('GeoGebra FigureEditorDialog', () => {
                     <FigureEditorDialog
                         open
                         onOpenChange={vi.fn()}
-                        initialCommands={JSON.stringify(['C=(1,2)'])}
-                        onGenerateCommands={onGenerateCommands}
+                        initialCommands={JSON.stringify(['C=(1,2)', 'D=(3,4)'])}
                         onSave={vi.fn()}
                     />
                 </LanguageProvider>
@@ -254,25 +251,56 @@ describe('GeoGebra FigureEditorDialog', () => {
         await flushAsync();
 
         const loadBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-            /载入 AI 底稿|Load AI Draft/i.test(b.textContent || '')
+            /载入 GG 命令/.test(b.textContent || '')
         );
         expect(loadBtn).toBeTruthy();
+        expect(loadBtn?.disabled).toBe(false);
+        expect(loadBtn?.textContent).toContain('(2)');
         await act(async () => {
             loadBtn?.click();
         });
         await flushAsync();
         expect(mockRuntime.api?.evalCommand).toHaveBeenCalledWith('C=(1,2)');
+        expect(mockRuntime.api?.evalCommand).toHaveBeenCalledWith('D=(3,4)');
 
-        const genBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-            /AI 重绘底稿|AI Regenerate Draft/i.test(b.textContent || '')
-        );
-        expect(genBtn).toBeTruthy();
         await act(async () => {
-            genBtn?.click();
+            root.render(
+                <LanguageProvider>
+                    <FigureEditorDialog
+                        open
+                        onOpenChange={vi.fn()}
+                        onSave={vi.fn()}
+                    />
+                </LanguageProvider>
+            );
         });
         await flushAsync();
-        expect(onGenerateCommands).toHaveBeenCalledTimes(1);
-        expect(mockRuntime.api?.evalCommand).toHaveBeenCalledWith('A=(0,0)');
-        expect(mockRuntime.api?.evalCommand).toHaveBeenCalledWith('Segment(A,B)');
+
+        const disabledBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+            /载入 GG 命令/.test(b.textContent || '')
+        );
+        expect(disabledBtn).toBeTruthy();
+        expect(disabledBtn?.disabled).toBe(true);
+        expect(disabledBtn?.parentElement?.getAttribute('title')).toMatch(/未附带 GeoGebra 命令/);
+    });
+
+    it('历史矢量配图且附带 GG 命令时，在提示下方引导直接载入生图再修改', async () => {
+        await act(async () => {
+            root.render(
+                <LanguageProvider>
+                    <FigureEditorDialog
+                        open
+                        onOpenChange={vi.fn()}
+                        initialSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="20"/></svg>'
+                        initialCommands={JSON.stringify(['A=(0,0)', 'B=(3,0)', 'Segment(A,B)'])}
+                        onSave={vi.fn()}
+                    />
+                </LanguageProvider>
+            );
+        });
+        await flushAsync();
+
+        expect(document.body.textContent || '').toMatch(/历史矢量配图/);
+        expect(document.body.textContent || '').toMatch(/已附带 3 条 GG 命令，可直接点击上方「载入 GG 命令」生成图形后再继续修改/);
     });
 });

@@ -117,7 +117,7 @@ export const UNIVERSAL_AGENT_SYSTEM_PROMPT = `【角色与任务】
    - \`figureSvg\` 作图规范：主轮廓 \`stroke="#000000" stroke-width="2" fill="none"\`，辅助线 \`stroke-dasharray="4,3"\`，不写死固定 width/height。
 
 3. **2D 几何 / 函数题同步输出 \`geogebraCommands\`（强烈推荐，用于 GeoGebra 一键载入底稿微调）**：
-   - 当题目适合用 2D 几何或函数图像表示时，请在输出 \`figureSpec\` / \`figureSvg\` 的同时，额外提供 \`geogebraCommands\` 字符串数组（无图或纯立体三视图填 \`null\`）。这样导入题库后既**直接有配图**，打开 GeoGebra 编辑器也能点**「载入 AI 底稿」**直接拖动点线、补辅助线并保存为可编辑的 \`.ggb\` 工程！
+   - 当题目适合用 2D 几何或函数图像表示时，请在输出 \`figureSpec\` / \`figureSvg\` 的同时，额外提供 \`geogebraCommands\` 字符串数组（无图或纯立体三视图填 \`null\`）。这样导入题库后既**直接有配图**，打开 GeoGebra 编辑器也能点**「载入 GG 命令」**直接拖动点线、补辅助线并保存为可编辑的 \`.ggb\` 工程！
    - 命令编写规范（务必严格遵守，否则前端执行会被跳过）：
      * **全部使用 GeoGebra 官方英文命令名**，禁止中文命令，**每个变量/点必须在使用前先定义**。
      * 常用几何命令：\`A = (x, y)\`、\`Segment(A, B)\`、\`Line(A, B)\`、\`Ray(A, B)\`、\`Polygon(A, B, C)\`、\`Midpoint(A, B)\`、\`Intersect(l1, l2)\`、\`PerpendicularLine(P, l)\`、\`Line(P, l)\`（过点 P 作 l 的平行线，**不要用不存在的 ParallelLine**）、\`AngleBisector(A, B, C)\`、\`PerpendicularBisector(A, B)\`、\`Circle(O, r)\` 或 \`Circle(O, A)\`、\`CircularArc(O, A, B)\`、\`Angle(A, B, C)\`、\`Rotate(obj, 90°, C)\`、函数直接写 \`f(x) = x^2 - 2x\` 或 \`g(x) = 6/x\`。

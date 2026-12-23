@@ -9,7 +9,6 @@ import { toast } from "@/lib/feedback";
 import {
     GeogebraFigureEditor,
     type GeogebraFigureEditorHandle,
-    type GeogebraGenerateResult,
 } from "./geogebra-figure-editor";
 
 interface FigureEditorDialogProps {
@@ -18,7 +17,6 @@ interface FigureEditorDialogProps {
     initialGgb?: string | null;
     initialSvg?: string | null;
     initialCommands?: string | null;
-    onGenerateCommands?: () => Promise<GeogebraGenerateResult>;
     onSave: (result: { figureSvg: string | null; figureGgb: string | null }) => void | Promise<void>;
 }
 
@@ -33,7 +31,6 @@ export function FigureEditorDialog({
     initialGgb,
     initialSvg,
     initialCommands,
-    onGenerateCommands,
     onSave,
 }: FigureEditorDialogProps) {
     const { t } = useLanguage();
@@ -110,7 +107,6 @@ export function FigureEditorDialog({
                         initialGgb={initialGgb}
                         initialSvg={initialSvg}
                         initialCommands={initialCommands}
-                        onGenerateCommands={onGenerateCommands}
                         onReadyChange={setReady}
                         fillHeight
                     />

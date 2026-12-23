@@ -25,6 +25,7 @@ import { FigureEditorDialog } from "@/components/geogebra-editor/figure-editor-d
 import { TagInput } from "@/components/tag-input";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "@/lib/feedback";
+import { parseGeogebraCommands } from "@/lib/geogebra-commands";
 import { scaleFigureSpec } from "@/lib/figure-spec";
 import { getSvgDisplayInfo } from "@/lib/figure-svg";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
@@ -88,6 +89,7 @@ export function QuestionPackagePreviewDialog({
     const [isImporting, setIsImporting] = useState(false);
     const [showFigureEditor, setShowFigureEditor] = useState(false);
     const [showRawSvgCode, setShowRawSvgCode] = useState(false);
+    const ggCommandCount = parseGeogebraCommands(draft.geogebraCommands).length;
 
     const updateDraft = (fields: Partial<ParsedQuestionPackage>) => {
         setDraft((prev) => ({ ...prev, ...fields }));
@@ -514,6 +516,14 @@ export function QuestionPackagePreviewDialog({
                                     <Label className="text-xs font-semibold flex items-center gap-1.5">
                                         <ImageIcon className="h-3.5 w-3.5" />
                                         {t.packageImport?.figureSpec || "平面图配图编辑"}
+                                        {ggCommandCount > 0 && (
+                                            <Badge
+                                                variant="outline"
+                                                className="text-[10px] px-1.5 py-0 font-normal text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                                            >
+                                                含 {ggCommandCount} 条 GG 命令
+                                            </Badge>
+                                        )}
                                     </Label>
                                     <div className="flex items-center gap-1.5">
                                         {(draft.figureSvg || draft.figureGgb || draft.figureSpec) && (

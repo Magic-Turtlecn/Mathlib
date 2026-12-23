@@ -3,6 +3,17 @@
 本文件记录各正式版的改动，由 `scripts/changelog.sh` 根据提交信息生成，请勿手动编辑。
 预览版的改动见 [GitHub Releases](https://github.com/Magic-Turtlecn/Mathlib/releases)，并归入其后的正式版。
 
+## [2.0.1](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v2.0.1) - 2026-12-23
+
+### ✨ 新功能
+- GeoGebra 编辑器常驻载入 GG 命令按钮并提示历史配图命令引导
+
+### 🛠 修复
+- 更新 package-lock.json 修复全部依赖安全告警
+- 升级 Electron 至 42.11.16 并更新桌面端描述
+
+**完整变更**：https://github.com/Magic-Turtlecn/Mathlib/compare/v2.0.0...v2.0.1
+
 ## [2.0.0](https://github.com/Magic-Turtlecn/Mathlib/releases/tag/v2.0.0) - 2026-12-23
 
 ### ✨ 新功能
